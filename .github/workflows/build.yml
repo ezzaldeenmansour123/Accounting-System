@@ -86,6 +86,31 @@ jobs:
       - name: Build Windows release
         run: flutter build windows --release
 
+      - name: Build Windows installer (Inno Setup)
+        # Real setup.exe (desktop icon + Start menu + uninstall from
+        # Settings) instead of only the portable ZIP. Inno Setup 6 via
+        # Chocolatey (choco itself is preinstalled on windows-2022).
+        # ISCC.exe is at the default install path; fall back to the PATH
+        # shim if that ever moves. The .iss compiles
+        # windows/installer/accounting.iss (sources: the Release output
+        # above + the generated app icon) into
+        # windows/installer/Accounting-Setup-1.0.0.exe.
+        # NOTE: Inno Setup cannot be tested on Linux — CI is the real test.
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            $iscc = (Get-Command iscc.exe -ErrorAction Stop).Source
+          }
+          & $iscc windows\installer\accounting.iss
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: accounting-installer
+          path: windows/installer/Accounting-Setup-1.0.0.exe
+
       - name: Upload Windows build
         uses: actions/upload-artifact@v4
         with:
