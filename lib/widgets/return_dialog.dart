@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/accounting_service.dart';
 import 'amount_field.dart';
 import 'data_helpers.dart';
+import 'search_picker.dart';
 
 /// Manual return entry: item, unit, quantity and price.
 ///
@@ -25,45 +26,30 @@ class ReturnDialog extends StatefulWidget {
 }
 
 class _ReturnDialogState extends State<ReturnDialog> {
-  bool _loading = true;
-  List<Map<String, Object?>> _items = [];
   List<Map<String, Object?>> _units = [];
   int? _itemId;
+  String _itemName = '';
   String? _unit;
   double _qty = 1;
   int _priceMinor = 0;
   bool _saving = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _loadItems();
-  }
-
-  Future<void> _loadItems() async {
-    try {
-      final items = await widget.service.listItems();
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _items = items;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _loading = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString())),
-      );
+  /// اختيار الصنف عبر منتقي بحث — لا تحمل كل الأصناف في قائمة منسدلة.
+  Future<void> _pickItem() async {
+    final picked = await SearchPicker.show(
+      context: context,
+      title: 'اختر الصنف',
+      searchHint: 'ابحث ببداية الاسم أو الباركود…',
+      search: (query) =>
+          widget.service.listItems(limit: 30, query: query),
+    );
+    if (picked == null || !mounted) {
+      return;
     }
+    await _onItemChanged(rowId(picked), rowStr(picked, ['name']));
   }
 
-  Future<void> _onItemChanged(int? itemId) async {
+  Future<void> _onItemChanged(int? itemId, [String itemName = '']) async {
     if (itemId == null) {
       return;
     }
@@ -74,6 +60,7 @@ class _ReturnDialogState extends State<ReturnDialog> {
       }
       setState(() {
         _itemId = itemId;
+        _itemName = itemName;
         _units = units;
         _unit =
             units.isEmpty ? null : rowStr(units.first, ['unit', 'name']);
@@ -153,29 +140,24 @@ class _ReturnDialogState extends State<ReturnDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('مرتجع'),
-      content: _loading
-          ? const SizedBox(
-              height: 80,
-              child: Center(child: CircularProgressIndicator()),
-            )
-          : SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  DropdownButtonFormField<int>(
-                    initialValue: _itemId,
-                    decoration: const InputDecoration(
-                      labelText: 'الصنف',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: _items.map((item) {
-                      return DropdownMenuItem<int>(
-                        value: rowId(item),
-                        child: Text(rowStr(item, ['name'])),
-                      );
-                    }).toList(),
-                    onChanged: _onItemChanged,
-                  ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            InkWell(
+              onTap: _pickItem,
+              borderRadius: BorderRadius.circular(4),
+              child: InputDecorator(
+                decoration: const InputDecoration(
+                  labelText: 'الصنف',
+                  border: OutlineInputBorder(),
+                  suffixIcon: Icon(Icons.search),
+                ),
+                child: Text(
+                  _itemId == null ? 'اضغط لاختيار الصنف' : _itemName,
+                ),
+              ),
+            ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: _unit,

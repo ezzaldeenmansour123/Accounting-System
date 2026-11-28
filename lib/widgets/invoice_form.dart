@@ -6,6 +6,7 @@ import 'amount_field.dart';
 import 'data_helpers.dart';
 import 'empty_state.dart';
 import 'money_text.dart';
+import 'search_picker.dart';
 
 /// Data collected by [InvoiceForm] and handed to the caller, which
 /// performs the real service call and returns its [InvoiceResult].
@@ -38,10 +39,14 @@ class InvoiceFormData {
 class _LineDraft {
   _LineDraft({
     required this.itemId,
+    required this.itemName,
     required this.units,
   });
 
   final int itemId;
+
+  /// اسم الصنف للعرض (لا يُعاد تحميل كل الأصناف لمعرفته).
+  String itemName;
   final List<Map<String, Object?>> units;
   final TextEditingController priceController = TextEditingController();
   String? unit;
@@ -96,11 +101,10 @@ class _InvoiceFormState extends State<InvoiceForm> {
   bool _saving = false;
   String? _loadError;
   List<Map<String, Object?>> _warehouses = [];
-  List<Map<String, Object?>> _parties = [];
-  List<Map<String, Object?>> _items = [];
   String _baseCurrency = 'SAR';
 
   int? _partyId;
+  String _partyName = '';
   int? _warehouseId;
   String _currency = 'SAR';
   double _rate = 1;
@@ -132,11 +136,10 @@ class _InvoiceFormState extends State<InvoiceForm> {
       _loadError = null;
     });
     try {
+      // لا يُحمَّل هنا لا كل الأطراف ولا كل الأصناف: كلاهما يُختار
+      // عبر منتقي بحث (صفحة 30 كحد أقصى لكل استعلام) حتى مع آلاف
+      // السجلات. المستودعات قليلة بطبيعتها فتُحمَّل كاملة.
       final warehouses = await widget.service.listWarehouses();
-      final parties = widget.isPurchase
-          ? await widget.service.listSuppliers()
-          : await widget.service.listCustomers();
-      final items = await widget.service.listItems();
       final base = await widget.service.getBaseCurrency();
       final baseCurrency = base.toString();
       final rate = await _rateFor(_currency, baseCurrency);
@@ -145,8 +148,6 @@ class _InvoiceFormState extends State<InvoiceForm> {
       }
       setState(() {
         _warehouses = warehouses;
-        _parties = parties;
-        _items = items;
         _baseCurrency = baseCurrency;
         _currency = baseCurrency;
         _rate = rate;
@@ -237,11 +238,39 @@ class _InvoiceFormState extends State<InvoiceForm> {
     }
   }
 
-  Future<void> _addLine() async {
-    if (_items.isEmpty) {
+  /// اختيار الطرف (عميل/مورّد) عبر منتقي بحث — لا قائمة منسدلة كاملة.
+  Future<void> _pickParty() async {
+    final picked = await SearchPicker.show(
+      context: context,
+      title: widget.isPurchase ? 'اختر المورد' : 'اختر العميل',
+      searchHint: 'ابحث ببداية الاسم…',
+      search: (query) => widget.isPurchase
+          ? widget.service.listSuppliers(limit: 30, query: query)
+          : widget.service.listCustomers(limit: 30, query: query),
+      allowNoneLabel:
+          widget.isPurchase ? 'بدون مورد' : 'نقدي (بدون عميل)',
+    );
+    if (picked == null || !mounted) {
       return;
     }
-    final itemId = rowId(_items.first);
+    setState(() {
+      _partyId = rowId(picked);
+      _partyName = rowStr(picked, ['name']);
+    });
+  }
+
+  Future<void> _addLine() async {
+    final picked = await SearchPicker.show(
+      context: context,
+      title: 'اختر الصنف',
+      searchHint: 'ابحث ببداية الاسم أو الباركود…',
+      search: (query) =>
+          widget.service.listItems(limit: 30, query: query),
+    );
+    if (picked == null || !mounted) {
+      return;
+    }
+    final itemId = rowId(picked);
     if (itemId == null) {
       return;
     }
@@ -250,7 +279,11 @@ class _InvoiceFormState extends State<InvoiceForm> {
       if (!mounted) {
         return;
       }
-      final draft = _LineDraft(itemId: itemId, units: units);
+      final draft = _LineDraft(
+        itemId: itemId,
+        itemName: rowStr(picked, ['name']),
+        units: units,
+      );
       if (units.isNotEmpty) {
         draft.unit = rowStr(units.first, ['unit', 'name']);
         draft.setPrice(
@@ -274,7 +307,11 @@ class _InvoiceFormState extends State<InvoiceForm> {
     }
   }
 
-  Future<void> _onLineItemChanged(_LineDraft draft, int? itemId) async {
+  Future<void> _onLineItemChanged(
+    _LineDraft draft,
+    int? itemId,
+    String itemName,
+  ) async {
     if (itemId == null) {
       return;
     }
@@ -285,8 +322,11 @@ class _InvoiceFormState extends State<InvoiceForm> {
       }
       setState(() {
         final index = _lines.indexOf(draft);
-        final replacement = _LineDraft(itemId: itemId, units: units)
-          ..qty = draft.qty;
+        final replacement = _LineDraft(
+          itemId: itemId,
+          itemName: itemName,
+          units: units,
+        )..qty = draft.qty;
         if (units.isNotEmpty) {
           replacement.unit = rowStr(units.first, ['unit', 'name']);
           replacement.setPrice(
@@ -308,6 +348,25 @@ class _InvoiceFormState extends State<InvoiceForm> {
         );
       }
     }
+  }
+
+  /// فتح منتقي الأصناف لتغيير صنف سطر موجود.
+  Future<void> _pickLineItem(_LineDraft draft) async {
+    final picked = await SearchPicker.show(
+      context: context,
+      title: 'اختر الصنف',
+      searchHint: 'ابحث ببداية الاسم أو الباركود…',
+      search: (query) =>
+          widget.service.listItems(limit: 30, query: query),
+    );
+    if (picked == null || !mounted) {
+      return;
+    }
+    await _onLineItemChanged(
+      draft,
+      rowId(picked),
+      rowStr(picked, ['name']),
+    );
   }
 
   void _onLineUnitChanged(_LineDraft draft, String? unit) {
@@ -507,28 +566,23 @@ class _InvoiceFormState extends State<InvoiceForm> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            DropdownButtonFormField<int?>(
-              initialValue: _partyId,
-              decoration: InputDecoration(
-                labelText: widget.isPurchase ? 'المورد' : 'العميل',
-                border: const OutlineInputBorder(),
-              ),
-              items: [
-                DropdownMenuItem<int?>(
-                  value: null,
-                  child: Text(
-                    widget.isPurchase ? 'بدون مورد' : 'نقدي (بدون عميل)',
-                  ),
+            InkWell(
+              onTap: _pickParty,
+              borderRadius: BorderRadius.circular(4),
+              child: InputDecorator(
+                decoration: InputDecoration(
+                  labelText: widget.isPurchase ? 'المورد' : 'العميل',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: const Icon(Icons.search),
                 ),
-                ..._parties.map((party) {
-                  final id = rowId(party);
-                  return DropdownMenuItem<int?>(
-                    value: id,
-                    child: Text(rowStr(party, ['name'])),
-                  );
-                }),
-              ],
-              onChanged: (value) => setState(() => _partyId = value),
+                child: Text(
+                  _partyId == null
+                      ? (widget.isPurchase
+                          ? 'بدون مورد'
+                          : 'نقدي (بدون عميل)')
+                      : _partyName,
+                ),
+              ),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<int>(
@@ -614,7 +668,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
                 ),
                 const Spacer(),
                 FilledButton.icon(
-                  onPressed: _items.isEmpty ? null : _addLine,
+                  onPressed: _addLine,
                   icon: const Icon(Icons.add),
                   label: const Text('إضافة سطر'),
                 ),
@@ -716,19 +770,17 @@ class _InvoiceFormState extends State<InvoiceForm> {
             Row(
               children: [
                 Expanded(
-                  child: DropdownButtonFormField<int>(
-                    initialValue: line.itemId,
-                    decoration: const InputDecoration(
-                      labelText: 'الصنف',
-                      border: OutlineInputBorder(),
+                  child: InkWell(
+                    onTap: () => _pickLineItem(line),
+                    borderRadius: BorderRadius.circular(4),
+                    child: InputDecorator(
+                      decoration: const InputDecoration(
+                        labelText: 'الصنف',
+                        border: OutlineInputBorder(),
+                        suffixIcon: Icon(Icons.search),
+                      ),
+                      child: Text(line.itemName),
                     ),
-                    items: _items.map((item) {
-                      return DropdownMenuItem<int>(
-                        value: rowId(item),
-                        child: Text(rowStr(item, ['name'])),
-                      );
-                    }).toList(),
-                    onChanged: (value) => _onLineItemChanged(line, value),
                   ),
                 ),
                 IconButton(
