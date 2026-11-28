@@ -467,7 +467,7 @@ void main() {
       await db.open(path: path);
       final AccountingService service = AccountingService(db);
       try {
-        expect(AppDatabase.schemaVersion, 2);
+        expect(AppDatabase.schemaVersion, 3);
 
         // كل صفوف المرحلة 1 باقية بأعدادها وقيمها نفسها.
         for (final MapEntry<String, int> entry in countsBefore.entries) {
@@ -529,18 +529,19 @@ void main() {
           'customers.collect,suppliers.view,suppliers.manage,'
           'suppliers.pay,cash.view,cash.manage,cash.transfer,'
           'cheques.view,cheques.manage,collections.view,'
-          'collections.collect,aging.view,reports.view',
+          'collections.collect,aging.view,reports.view,'
+          'expenses.view,expenses.manage',
         );
         expect(
           byName['cashier'],
           'sales.view,sales.create,customers.view,customers.collect,'
-          'cash.view',
+          'cash.view,expenses.view',
         );
         expect(
           byName['viewer'],
           'sales.view,purchases.view,items.view,stock.view,'
           'customers.view,suppliers.view,cash.view,cheques.view,'
-          'collections.view,aging.view,reports.view',
+          'collections.view,aging.view,reports.view,expenses.view',
         );
 
         // التعبئة الخلفية: 5 حركات (بيع + شراء + دفعتان + مصروف).
