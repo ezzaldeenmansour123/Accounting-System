@@ -22,6 +22,8 @@ class InvoiceFormData {
     required this.transportCostMinor,
     this.notes,
     this.batchExpiryDate,
+    this.dueDate,
+    this.cashAccountId,
   });
 
   final int? partyId;
@@ -34,6 +36,12 @@ class InvoiceFormData {
   final int transportCostMinor;
   final String? notes;
   final String? batchExpiryDate;
+
+  /// تاريخ استحقاق الفاتورة الآجلة (yyyy-MM-dd) أو null للنقدية.
+  final String? dueDate;
+
+  /// حساب الصندوق/البنك الذي قُبض فيه المبلغ المدفوع، أو null.
+  final int? cashAccountId;
 }
 
 class _LineDraft {
@@ -113,6 +121,10 @@ class _InvoiceFormState extends State<InvoiceForm> {
   int _paidMinor = 0;
   int _transportMinor = 0;
   String? _batchExpiryDate;
+  String? _dueDate;
+  int? _cashAccountId;
+  String _cashAccountName = '';
+  List<Map<String, Object?>> _cashAccounts = [];
 
   @override
   void initState() {
@@ -143,6 +155,12 @@ class _InvoiceFormState extends State<InvoiceForm> {
       final base = await widget.service.getBaseCurrency();
       final baseCurrency = base.toString();
       final rate = await _rateFor(_currency, baseCurrency);
+      List<Map<String, Object?>> cashAccounts = [];
+      try {
+        cashAccounts = await widget.service.listCashAccounts();
+      } catch (_) {
+        cashAccounts = [];
+      }
       if (!mounted) {
         return;
       }
@@ -154,6 +172,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
         _rateController.text = _formatRate(rate);
         _warehouseId =
             warehouses.isEmpty ? null : rowId(warehouses.first);
+        _cashAccounts = cashAccounts;
         _loading = false;
       });
     } catch (e) {
@@ -398,6 +417,50 @@ class _InvoiceFormState extends State<InvoiceForm> {
   int get _grandTotalMinor =>
       _linesTotalMinor - _discountMinor + _transportMinor;
 
+  Future<void> _pickDueDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: now,
+      lastDate: DateTime(now.year + 5),
+    );
+    if (picked == null) {
+      return;
+    }
+    setState(() {
+      _dueDate =
+          '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+    });
+  }
+
+  /// اختيار حساب الصندوق/البنك للمبلغ المدفوع — عبر منتقي بحث.
+  Future<void> _pickCashAccount() async {
+    final picked = await SearchPicker.show(
+      context: context,
+      title: 'اختر حساب الصندوق',
+      searchHint: 'ابحث بالاسم…',
+      search: (query) async {
+        final q = query.trim();
+        if (q.isEmpty) {
+          return _cashAccounts;
+        }
+        return _cashAccounts
+            .where((a) => rowStr(a, ['name']).startsWith(q))
+            .toList();
+      },
+      subtitleKeys: const ['type', 'currency'],
+      allowNoneLabel: 'بدون حساب محدد',
+    );
+    if (picked == null || !mounted) {
+      return;
+    }
+    setState(() {
+      _cashAccountId = rowId(picked);
+      _cashAccountName = rowStr(picked, ['name']);
+    });
+  }
+
   Future<void> _pickExpiryDate() async {
     final now = DateTime.now();
     final picked = await showDatePicker(
@@ -469,6 +532,8 @@ class _InvoiceFormState extends State<InvoiceForm> {
           ? null
           : _notesController.text.trim(),
       batchExpiryDate: _batchExpiryDate,
+      dueDate: _dueDate,
+      cashAccountId: _cashAccountId,
     );
     setState(() {
       _saving = true;
@@ -693,6 +758,48 @@ class _InvoiceFormState extends State<InvoiceForm> {
               label: 'المبلغ المدفوع',
               onMinorChanged: (value) => setState(() => _paidMinor = value),
             ),
+            if (_paidMinor > 0) ...[
+              const SizedBox(height: 12),
+              InkWell(
+                onTap: _pickCashAccount,
+                borderRadius: BorderRadius.circular(4),
+                child: InputDecorator(
+                  decoration: const InputDecoration(
+                    labelText: 'حساب الصندوق للمبلغ المدفوع',
+                    border: OutlineInputBorder(),
+                    suffixIcon: Icon(Icons.search),
+                  ),
+                  child: Text(
+                    _cashAccountId == null
+                        ? 'بدون حساب محدد'
+                        : _cashAccountName,
+                  ),
+                ),
+              ),
+            ],
+            if (_partyId != null) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _dueDate == null
+                          ? 'تاريخ الاستحقاق: بدون تاريخ'
+                          : 'تاريخ الاستحقاق: $_dueDate',
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _pickDueDate,
+                    child: const Text('اختيار التاريخ'),
+                  ),
+                  if (_dueDate != null)
+                    TextButton(
+                      onPressed: () => setState(() => _dueDate = null),
+                      child: const Text('إلغاء'),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: 12),
             AmountField(
               label: 'تكلفة النقل',
