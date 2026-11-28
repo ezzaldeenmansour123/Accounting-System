@@ -3,6 +3,8 @@
 // لا تُحرَّر الأرصدة أو المخزون يدوياً أبداً: الرصيد يُحسب من الفواتير
 // والمدفوعات، والمخزون يُحسب من حركات المخزون (stock_moves).
 
+import 'dart:io';
+
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -23,9 +25,9 @@ String daysFromTodayIsoString(int days) {
   return '${date.year}-$month-$day';
 }
 
-/// قاعدة بيانات التطبيق (مخطط الإصدار 2).
+/// قاعدة بيانات التطبيق (مخطط الإصدار 3).
 class AppDatabase {
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
 
   static const String fileName = 'accounting.db';
 
@@ -64,6 +66,11 @@ class AppDatabase {
       resolved = p.join(dir.path, fileName);
     }
     _path = resolved;
+    // نسخة احتياطية قبل الترحيل: إن كان الملف موجوداً وإصداره أقدم
+    // من مخطط التطبيق، يُنسخ الملف (مغلقاً) قبل فتحه وترحيله.
+    // (لا يمكن النسخ داخل onUpgrade: sqflite يغلّف الترحيل بمعاملة،
+    // وVACUUM ممنوع داخل معاملة.)
+    await _backupBeforeUpgradeIfNeeded(resolved);
     _db = await databaseFactoryFfi.openDatabase(
       resolved,
       options: OpenDatabaseOptions(
@@ -114,7 +121,8 @@ class AppDatabase {
       'CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, '
       'name TEXT NOT NULL, barcode TEXT, category TEXT NOT NULL, '
       'base_unit TEXT NOT NULL, min_stock REAL NOT NULL DEFAULT 0, '
-      'has_expiry INTEGER NOT NULL DEFAULT 0)',
+      'has_expiry INTEGER NOT NULL DEFAULT 0, '
+      'reorder_point REAL NOT NULL DEFAULT 0)',
     );
     await db.execute(
       'CREATE TABLE item_units(id INTEGER PRIMARY KEY AUTOINCREMENT, '
@@ -153,6 +161,7 @@ class AppDatabase {
       'exchange_rate REAL NOT NULL, subtotal_minor INTEGER NOT NULL, '
       'discount_minor INTEGER NOT NULL DEFAULT 0, '
       'transport_minor INTEGER NOT NULL DEFAULT 0, '
+      'tax_minor INTEGER NOT NULL DEFAULT 0, '
       'total_minor INTEGER NOT NULL, paid_minor INTEGER NOT NULL DEFAULT 0, '
       'status TEXT NOT NULL DEFAULT \'approved\')',
     );
@@ -182,6 +191,7 @@ class AppDatabase {
       'exchange_rate REAL NOT NULL, subtotal_minor INTEGER NOT NULL, '
       'discount_minor INTEGER NOT NULL DEFAULT 0, '
       'transport_minor INTEGER NOT NULL DEFAULT 0, '
+      'tax_minor INTEGER NOT NULL DEFAULT 0, '
       'total_minor INTEGER NOT NULL, paid_minor INTEGER NOT NULL DEFAULT 0, '
       'status TEXT NOT NULL DEFAULT \'approved\')',
     );
@@ -325,19 +335,77 @@ class AppDatabase {
       'CREATE INDEX idx_transfers_date '
       'ON transfers(date DESC, id DESC)',
     );
+    await db.execute(
+      'CREATE INDEX idx_expenses_date '
+      'ON expenses(date DESC, id DESC)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_expenses_category ON expenses(category)',
+    );
 
     await _seed(db);
 
-    // قاعدة جديدة تُبنى مباشرة على مخطط v2: بعد DDL وبذرة v1 تُطبَّق
-    // خطوات الترحيل نفسها التي تُطبَّق على قاعدة v1 موجودة، فتتساوى
-    // القاعدتان (جديدة/مرحَّلة).
+    // قاعدة جديدة تُبنى مباشرة على مخطط v3: بعد DDL وبذرة v1 تُطبَّق
+    // خطوات الترحيل نفسها التي تُطبَّق على قاعدة v1/v2 موجودة،
+    // فتتساوى القواعد (جديدة/مرحَّلة).
     await _migrateV1ToV2(db);
+    await _migrateV2ToV3(db);
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2) {
       await _migrateV1ToV2(db);
     }
+    if (oldVersion < 3) {
+      await _migrateV2ToV3(db);
+    }
+  }
+
+  /// نسخة احتياطية من ملف قاعدة البيانات قبل ترحيله: إن كان الملف
+  /// موجوداً وإصدار مخططه (PRAGMA user_version) أقدم من
+  /// [schemaVersion] يُنسخ كما هو — والملف مغلق في هذه اللحظة،
+  /// فالنسخ آمن — إلى ملف بجانب الأصلي بالاسم
+  /// accounting.db-backup-v<old>-YYYYMMDD-HHmmss-SSS.db. قواعد
+  /// الذاكرة والملفات غير الموجودة والقواعد المحدَّثة أصلاً تُتخطى.
+  /// إن تعذّر فحص الإصدار (ملف تالف مثلاً) يُتخطى النسخ ويتولى
+  /// openDatabase إظهار الخطأ الحقيقي؛ أما إن فشل النسخ نفسه
+  /// (قرص ممتلئ مثلاً) فيُرمى الخطأ ولا يُفتح الملف — خير من ترحيل
+  /// بلا نسخة احتياطية.
+  Future<void> _backupBeforeUpgradeIfNeeded(String resolved) async {
+    if (resolved == ':memory:') {
+      return;
+    }
+    final File file = File(resolved);
+    if (!await file.exists()) {
+      return;
+    }
+    int version;
+    try {
+      final Database probe = await databaseFactoryFfi.openDatabase(
+        resolved,
+        options: OpenDatabaseOptions(readOnly: true),
+      );
+      try {
+        final List<Map<String, Object?>> rows =
+            await probe.rawQuery('PRAGMA user_version');
+        version = (rows.first.values.first as num).toInt();
+      } finally {
+        await probe.close();
+      }
+    } catch (_) {
+      return;
+    }
+    if (version >= schemaVersion) {
+      return;
+    }
+    final DateTime now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    String three(int v) => v.toString().padLeft(3, '0');
+    final String stamp = '${now.year}${two(now.month)}${two(now.day)}-'
+        '${two(now.hour)}${two(now.minute)}${two(now.second)}-'
+        '${three(now.millisecond)}';
+    final String backupPath = '$resolved-backup-v$version-$stamp.db';
+    await file.copy(backupPath);
   }
 
   Future<bool> _columnExists(
@@ -570,6 +638,120 @@ class AppDatabase {
     );
   }
 
+  /// إضافة صلاحية (أو أكثر) إلى دور بالاسم، فقط إن كان الرمز غائباً
+  /// عن سلسلة صلاحياته. لا يُنشئ الدور إن لم يكن موجوداً، ولا يمسّ
+  /// دور admin ('*' تعني كل الصلاحيات أصلاً).
+  Future<void> _addRolePermissions(
+    DatabaseExecutor db,
+    String roleName,
+    List<String> tokens,
+  ) async {
+    final List<Map<String, Object?>> rows = await db.query(
+      'roles',
+      columns: <String>['id', 'permissions'],
+      where: 'name = ?',
+      whereArgs: <Object?>[roleName],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      return;
+    }
+    final String current = rows.first['permissions'] as String;
+    final List<String> parts = current.isEmpty
+        ? <String>[]
+        : current.split(',');
+    bool changed = false;
+    for (final String token in tokens) {
+      if (!parts.contains(token)) {
+        parts.add(token);
+        changed = true;
+      }
+    }
+    if (changed) {
+      await db.update(
+        'roles',
+        <String, Object?>{'permissions': parts.join(',')},
+        where: 'id = ?',
+        whereArgs: <Object?>[rows.first['id'] as int],
+      );
+    }
+  }
+
+  /// الترحيل v2 → v3: إضافة فقط، بلا حذف لأي جدول أو عمود أو صف.
+  /// آمن ضد التشغيل المكرر: أعمدة بعد فحص PRAGMA، وبذور بعد SELECT
+  /// أولاً، وفهارس بـ IF NOT EXISTS، وصلاحيات الأدوار تُضاف فقط إن
+  /// كان الرمز غائباً.
+  /// ملاحظة: سلاسل بذرة الأدوار داخل _migrateV1ToV2 لم تُغيَّر عمداً،
+  /// لأن test/migration_test.dart يثبتها حرفياً؛ الترحيل هنا هو الذي
+  /// يضيف صلاحيات المرحلة 3، ويعمل أيضاً في _onCreate بعد
+  /// _migrateV1ToV2، فتنتهي القاعدة الجديدة والمرحَّلة إلى الحالة
+  /// نفسها.
+  Future<void> _migrateV2ToV3(DatabaseExecutor db) async {
+    // --- أعمدة جديدة (بعد فحص وجودها) ---
+    if (!await _columnExists(db, 'sales_invoices', 'tax_minor')) {
+      await db.execute(
+        'ALTER TABLE sales_invoices '
+        'ADD COLUMN tax_minor INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!await _columnExists(db, 'purchase_invoices', 'tax_minor')) {
+      await db.execute(
+        'ALTER TABLE purchase_invoices '
+        'ADD COLUMN tax_minor INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!await _columnExists(db, 'items', 'reorder_point')) {
+      await db.execute(
+        'ALTER TABLE items '
+        'ADD COLUMN reorder_point REAL NOT NULL DEFAULT 0',
+      );
+    }
+
+    // --- بذرة إعدادات المرحلة 3 (فقط إن كانت غائبة) ---
+    const Map<String, String> newSettings = <String, String>{
+      'tax_rate': '0',
+      'decimal_places': '2',
+      'opening_capital_minor': '0',
+    };
+    for (final MapEntry<String, String> setting in newSettings.entries) {
+      final List<Map<String, Object?>> existing = await db.query(
+        'settings',
+        columns: <String>['key'],
+        where: 'key = ?',
+        whereArgs: <Object?>[setting.key],
+        limit: 1,
+      );
+      if (existing.isEmpty) {
+        await db.insert('settings', <String, Object?>{
+          'key': setting.key,
+          'value': setting.value,
+        });
+      }
+    }
+
+    // --- فهارس جديدة ---
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_expenses_date '
+      'ON expenses(date DESC, id DESC)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_expenses_category '
+      'ON expenses(category)',
+    );
+
+    // --- صلاحيات الأدوار: المصروفات (والتقارير حيث غائبة) ---
+    await _addRolePermissions(db, 'accountant', <String>[
+      'expenses.view',
+      'expenses.manage',
+      'reports.view',
+    ]);
+    await _addRolePermissions(db, 'cashier', <String>['expenses.view']);
+    await _addRolePermissions(db, 'viewer', <String>[
+      'expenses.view',
+      'reports.view',
+    ]);
+  }
+
   Future<void> _seed(Database db) async {
     final String today = todayIsoString();
     await db.insert('branches', <String, Object?>{
@@ -626,6 +808,18 @@ class AppDatabase {
     });
     await db.insert('settings', <String, Object?>{
       'key': 'rates_verified',
+      'value': '0',
+    });
+    await db.insert('settings', <String, Object?>{
+      'key': 'tax_rate',
+      'value': '0',
+    });
+    await db.insert('settings', <String, Object?>{
+      'key': 'decimal_places',
+      'value': '2',
+    });
+    await db.insert('settings', <String, Object?>{
+      'key': 'opening_capital_minor',
       'value': '0',
     });
   }

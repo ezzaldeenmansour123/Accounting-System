@@ -51,6 +51,8 @@ const Map<String, Set<String>> rolePermissions =
     'collections.collect',
     'aging.view',
     'reports.view',
+    'expenses.view',
+    'expenses.manage',
   },
   'cashier': <String>{
     'sales.view',
@@ -58,6 +60,7 @@ const Map<String, Set<String>> rolePermissions =
     'customers.view',
     'customers.collect',
     'cash.view',
+    'expenses.view',
   },
   'viewer': <String>{
     'sales.view',
@@ -71,6 +74,7 @@ const Map<String, Set<String>> rolePermissions =
     'collections.view',
     'aging.view',
     'reports.view',
+    'expenses.view',
   },
 };
 

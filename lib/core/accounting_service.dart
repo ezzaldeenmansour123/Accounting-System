@@ -21,6 +21,7 @@ import 'pin.dart';
 part 'cash.dart';
 part 'cheques.dart';
 part 'collections_aging.dart';
+part 'reports.dart';
 part 'users.dart';
 
 /// سطر فاتورة كما يُدخله المستخدم (قبل التحويل إلى الوحدات الأساسية).
@@ -55,6 +56,7 @@ class InvoiceResult {
   const InvoiceResult({
     required this.invoiceId,
     required this.totalMinor,
+    required this.taxMinor,
     required this.creditLimitExceeded,
   });
 
@@ -63,6 +65,9 @@ class InvoiceResult {
 
   /// إجمالي الفاتورة بالوحدات الصغرى لعملتها.
   final int totalMinor;
+
+  /// ضريبة الفاتورة بالوحدات الصغرى لعملتها (0 إن لم تُحسب ضريبة).
+  final int taxMinor;
 
   /// true إن تجاوز رصيد العميل الجديد حد الائتمان (لا يُرمى استثناء،
   /// بل يُبلَّغ فقط؛ حد 0 يعني بلا حد).
@@ -406,6 +411,7 @@ class AccountingService {
     required String baseUnit,
     double minStock = 0,
     bool hasExpiry = false,
+    double reorderPoint = 0,
   }) async {
     if (name.trim().isEmpty) {
       throw ArgumentError('Item name must not be empty');
@@ -419,6 +425,9 @@ class AccountingService {
     if (minStock < 0) {
       throw ArgumentError('minStock must not be negative');
     }
+    if (reorderPoint < 0) {
+      throw ArgumentError('reorderPoint must not be negative');
+    }
     final int id = await _database.transaction((Transaction txn) async {
       final int itemId = await txn.insert('items', <String, Object?>{
         'name': name.trim(),
@@ -427,11 +436,47 @@ class AccountingService {
         'base_unit': baseUnit.trim(),
         'min_stock': minStock,
         'has_expiry': hasExpiry ? 1 : 0,
+        'reorder_point': reorderPoint,
       });
       await _audit(txn, 'create', 'item', itemId, name.trim());
       return itemId;
     });
     return id;
+  }
+
+  /// ضبط نقطة إعادة الطلب لصنف. يرمي [ArgumentError] إن كانت النقطة
+  /// سالبة أو لم يوجد الصنف.
+  Future<void> setReorderPoint(int itemId, double point) async {
+    if (point < 0) {
+      throw ArgumentError('reorderPoint must not be negative');
+    }
+    final int changed = await _database.update(
+      'items',
+      <String, Object?>{'reorder_point': point},
+      where: 'id = ?',
+      whereArgs: <Object?>[itemId],
+    );
+    if (changed == 0) {
+      throw ArgumentError('Item not found: $itemId');
+    }
+  }
+
+  /// الأصناف التي رصيدها الإجمالي أقل من نقطة إعادة طلبها (والنقطة
+  /// موجبة). كل عنصر: {item_id, name, total_qty, reorder_point,
+  /// min_stock}. التجميع على stock_moves بفهرس (item_id).
+  Future<List<Map<String, Object?>>> reorderAlerts({
+    int limit = 100,
+  }) async {
+    return _database.rawQuery(
+      'SELECT i.id AS item_id, i.name AS name, '
+      'COALESCE(SUM(s.qty_base), 0) AS total_qty, '
+      'i.reorder_point AS reorder_point, i.min_stock AS min_stock '
+      'FROM items i LEFT JOIN stock_moves s ON s.item_id = i.id '
+      'GROUP BY i.id '
+      'HAVING total_qty <= i.reorder_point AND i.reorder_point > 0 '
+      'ORDER BY i.name ASC LIMIT ?',
+      <Object?>[limit],
+    );
   }
 
   /// إضافة وحدة قياس لصنف مع معامل التحويل وأسعار الشراء والبيع.
@@ -666,7 +711,14 @@ class AccountingService {
       if (discountMinor > subtotal) {
         throw ArgumentError('Discount must not exceed the subtotal');
       }
-      final int total = subtotal - discountMinor + transportCostMinor;
+      // الضريبة على (المجموع الفرعي − الخصم) بسعر الضريبة الحالي من
+      // الإعدادات، وتُحسب داخل المعاملة نفسها حتى لا يتغير السعر
+      // بين القراءة والحفظ.
+      final double taxRate = await _taxRateTx(txn);
+      final int taxMinor =
+          ((subtotal - discountMinor) * taxRate / 100).round();
+      final int total =
+          subtotal - discountMinor + taxMinor + transportCostMinor;
       if (paidMinor > total) {
         throw ArgumentError('Paid amount must not exceed the total');
       }
@@ -684,6 +736,7 @@ class AccountingService {
         'subtotal_minor': subtotal,
         'discount_minor': discountMinor,
         'transport_minor': transportCostMinor,
+        'tax_minor': taxMinor,
         'total_minor': total,
         'paid_minor': paidMinor,
         'due_date': dueDate,
@@ -750,6 +803,7 @@ class AccountingService {
       return InvoiceResult(
         invoiceId: invoiceId,
         totalMinor: total,
+        taxMinor: taxMinor,
         creditLimitExceeded: creditLimitExceeded,
       );
     });
@@ -820,7 +874,14 @@ class AccountingService {
       if (discountMinor > subtotal) {
         throw ArgumentError('Discount must not exceed the subtotal');
       }
-      final int total = subtotal - discountMinor + transportCostMinor;
+      // الضريبة على (المجموع الفرعي − الخصم) بسعر الضريبة الحالي من
+      // الإعدادات، وتُحسب داخل المعاملة نفسها حتى لا يتغير السعر
+      // بين القراءة والحفظ.
+      final double taxRate = await _taxRateTx(txn);
+      final int taxMinor =
+          ((subtotal - discountMinor) * taxRate / 100).round();
+      final int total =
+          subtotal - discountMinor + taxMinor + transportCostMinor;
       if (paidMinor > total) {
         throw ArgumentError('Paid amount must not exceed the total');
       }
@@ -839,6 +900,7 @@ class AccountingService {
         'subtotal_minor': subtotal,
         'discount_minor': discountMinor,
         'transport_minor': transportCostMinor,
+        'tax_minor': taxMinor,
         'total_minor': total,
         'paid_minor': paidMinor,
         'due_date': dueDate,
@@ -890,6 +952,7 @@ class AccountingService {
       return InvoiceResult(
         invoiceId: invoiceId,
         totalMinor: total,
+        taxMinor: taxMinor,
         creditLimitExceeded: false,
       );
     });
@@ -1352,6 +1415,53 @@ class AccountingService {
     return id;
   }
 
+  /// صفحة من المصروفات (الأحدث أولاً) مع اسم الحساب النقدي من JOIN
+  /// (cash_account_name)، مع فلترة اختيارية بالتاريخ والفئة.
+  /// الترتيب يستخدم فهرس idx_expenses_date.
+  Future<List<Map<String, Object?>>> listExpenses({
+    int limit = 50,
+    int offset = 0,
+    String? from,
+    String? to,
+    String? category,
+  }) async {
+    final List<Object?> args = <Object?>[];
+    final StringBuffer sql = StringBuffer(
+      'SELECT e.*, a.name AS cash_account_name FROM expenses e '
+      'LEFT JOIN cash_accounts a ON a.id = e.cash_account_id ',
+    );
+    final List<String> conditions = <String>[];
+    if (from != null) {
+      conditions.add('e.date >= ?');
+      args.add(from);
+    }
+    if (to != null) {
+      conditions.add('e.date <= ?');
+      args.add(to);
+    }
+    if (category != null && category.trim().isNotEmpty) {
+      conditions.add('e.category = ?');
+      args.add(category.trim());
+    }
+    if (conditions.isNotEmpty) {
+      sql.write('WHERE ${conditions.join(' AND ')} ');
+    }
+    sql.write('ORDER BY e.date DESC, e.id DESC LIMIT ? OFFSET ?');
+    args.addAll(<Object?>[limit, offset]);
+    return _database.rawQuery(sql.toString(), args);
+  }
+
+  /// فئات المصروفات المميزة غير الفارغة مرتبة أبجدياً.
+  Future<List<String>> listExpenseCategories() async {
+    final List<Map<String, Object?>> rows = await _database.rawQuery(
+      'SELECT DISTINCT category FROM expenses '
+      "WHERE category IS NOT NULL AND TRIM(category) <> '' "
+      'ORDER BY category ASC',
+    );
+    return rows.map((Map<String, Object?> row) => row['category'] as String)
+        .toList();
+  }
+
   // ---------- التقارير والاستعلامات ----------
 
   /// رصيد الصندوق الإجمالي بالوحدات الصغرى للعملة الأساسية (v2):
@@ -1639,31 +1749,93 @@ class AccountingService {
 
   /// صفحة من فواتير البيع (الأحدث أولاً) مع اسم العميل من JOIN
   /// (customer_name) — فلا تعود القائمة تعرض «عميل #id» بلا اسم.
-  /// الترتيب يستخدم فهرس idx_sales_invoices_date.
+  /// الترتيب يستخدم فهرس idx_sales_invoices_date. [from]/[to]
+  /// فلترة اختيارية شاملة بالتاريخ ('yyyy-MM-dd').
   Future<List<Map<String, Object?>>> listSalesInvoices({
     int limit = 50,
     int offset = 0,
+    String? from,
+    String? to,
   }) async {
-    return _database.rawQuery(
+    final List<Object?> args = <Object?>[];
+    final StringBuffer sql = StringBuffer(
       'SELECT s.*, c.name AS customer_name FROM sales_invoices s '
-      'LEFT JOIN customers c ON c.id = s.customer_id '
-      'ORDER BY s.date DESC, s.id DESC LIMIT ? OFFSET ?',
-      <Object?>[limit, offset],
+      'LEFT JOIN customers c ON c.id = s.customer_id ',
     );
+    final List<String> conditions = <String>[];
+    if (from != null) {
+      conditions.add('s.date >= ?');
+      args.add(from);
+    }
+    if (to != null) {
+      conditions.add('s.date <= ?');
+      args.add(to);
+    }
+    if (conditions.isNotEmpty) {
+      sql.write('WHERE ${conditions.join(' AND ')} ');
+    }
+    sql.write('ORDER BY s.date DESC, s.id DESC LIMIT ? OFFSET ?');
+    args.addAll(<Object?>[limit, offset]);
+    return _database.rawQuery(sql.toString(), args);
   }
 
   /// صفحة من فواتير الشراء (الأحدث أولاً) مع اسم المورّد من JOIN
-  /// (supplier_name).
+  /// (supplier_name). [from]/[to] فلترة اختيارية شاملة بالتاريخ.
   Future<List<Map<String, Object?>>> listPurchaseInvoices({
     int limit = 50,
     int offset = 0,
+    String? from,
+    String? to,
   }) async {
-    return _database.rawQuery(
+    final List<Object?> args = <Object?>[];
+    final StringBuffer sql = StringBuffer(
       'SELECT p.*, s.name AS supplier_name FROM purchase_invoices p '
-      'LEFT JOIN suppliers s ON s.id = p.supplier_id '
-      'ORDER BY p.date DESC, p.id DESC LIMIT ? OFFSET ?',
-      <Object?>[limit, offset],
+      'LEFT JOIN suppliers s ON s.id = p.supplier_id ',
     );
+    final List<String> conditions = <String>[];
+    if (from != null) {
+      conditions.add('p.date >= ?');
+      args.add(from);
+    }
+    if (to != null) {
+      conditions.add('p.date <= ?');
+      args.add(to);
+    }
+    if (conditions.isNotEmpty) {
+      sql.write('WHERE ${conditions.join(' AND ')} ');
+    }
+    sql.write('ORDER BY p.date DESC, p.id DESC LIMIT ? OFFSET ?');
+    args.addAll(<Object?>[limit, offset]);
+    return _database.rawQuery(sql.toString(), args);
+  }
+
+  /// صفحة من الدفعات (الأحدث أولاً)، مع فلترة اختيارية شاملة
+  /// بالتاريخ ('yyyy-MM-dd'). الترتيب يستخدم فهرس
+  /// idx_payments_party_date.
+  Future<List<Map<String, Object?>>> listPayments({
+    int limit = 100,
+    int offset = 0,
+    String? from,
+    String? to,
+  }) async {
+    final List<Object?> args = <Object?>[];
+    final StringBuffer sql =
+        StringBuffer('SELECT * FROM payments ');
+    final List<String> conditions = <String>[];
+    if (from != null) {
+      conditions.add('date >= ?');
+      args.add(from);
+    }
+    if (to != null) {
+      conditions.add('date <= ?');
+      args.add(to);
+    }
+    if (conditions.isNotEmpty) {
+      sql.write('WHERE ${conditions.join(' AND ')} ');
+    }
+    sql.write('ORDER BY date DESC, id DESC LIMIT ? OFFSET ?');
+    args.addAll(<Object?>[limit, offset]);
+    return _database.rawQuery(sql.toString(), args);
   }
 
   /// صفحة من التحويلات بين المستودعات (الأحدث أولاً) مع اسم الصنف
@@ -1988,5 +2160,73 @@ class AccountingService {
   Future<String> getBaseCurrency() async {
     final String? base = await getSetting('base_currency');
     return base ?? 'SAR';
+  }
+
+  // ---------- إعدادات المرحلة 3: الضريبة والكسور ورأس المال ----------
+
+  /// قراءة إعداد نصي داخل معاملة/منفّذ (للاستخدام داخل المعاملات،
+  /// حيث لا يجوز القراءة عبر _database مباشرة).
+  Future<String?> _getSettingTx(DatabaseExecutor ex, String key) async {
+    final List<Map<String, Object?>> rows = await ex.query(
+      'settings',
+      columns: <String>['value'],
+      where: 'key = ?',
+      whereArgs: <Object?>[key],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      return null;
+    }
+    return rows.first['value'] as String?;
+  }
+
+  /// سعر الضريبة الحالي (٪) داخل معاملة/منفّذ، مقيَّد 0..100.
+  Future<double> _taxRateTx(DatabaseExecutor ex) async {
+    final String? raw = await _getSettingTx(ex, 'tax_rate');
+    final double rate = double.tryParse(raw ?? '') ?? 0.0;
+    return rate.clamp(0.0, 100.0);
+  }
+
+  /// سعر الضريبة (٪) من الإعدادات؛ الافتراضي 0.0، مقيَّد 0..100.
+  Future<double> getTaxRate() async {
+    return _taxRateTx(_database);
+  }
+
+  /// حفظ سعر الضريبة (٪). يرمي [ArgumentError] خارج 0..100.
+  Future<void> setTaxRate(double rate) async {
+    if (rate < 0 || rate > 100) {
+      throw ArgumentError('taxRate must be between 0 and 100');
+    }
+    await setSetting('tax_rate', rate.toString());
+  }
+
+  /// عدد المنازل العشرية لعرض المبالغ من الإعدادات؛ الافتراضي 2.
+  Future<int> getDecimalPlaces() async {
+    final String? raw = await getSetting('decimal_places');
+    final int places = int.tryParse(raw ?? '') ?? 2;
+    return places.clamp(0, 4);
+  }
+
+  /// حفظ عدد المنازل العشرية. يرمي [ArgumentError] خارج 0..4.
+  Future<void> setDecimalPlaces(int places) async {
+    if (places < 0 || places > 4) {
+      throw ArgumentError('decimalPlaces must be between 0 and 4');
+    }
+    await setSetting('decimal_places', places.toString());
+  }
+
+  /// رأس المال الافتتاحي بالوحدات الصغرى للعملة الأساسية؛ الافتراضي 0.
+  Future<int> getOpeningCapitalMinor() async {
+    final String? raw = await getSetting('opening_capital_minor');
+    final int value = int.tryParse(raw ?? '') ?? 0;
+    return value < 0 ? 0 : value;
+  }
+
+  /// حفظ رأس المال الافتتاحي. يرمي [ArgumentError] إن كان سالباً.
+  Future<void> setOpeningCapitalMinor(int value) async {
+    if (value < 0) {
+      throw ArgumentError('openingCapitalMinor must not be negative');
+    }
+    await setSetting('opening_capital_minor', value.toString());
   }
 }
