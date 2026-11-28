@@ -15,6 +15,13 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'database.dart';
 import 'money.dart';
+import 'permissions.dart';
+import 'pin.dart';
+
+part 'cash.dart';
+part 'cheques.dart';
+part 'collections_aging.dart';
+part 'users.dart';
 
 /// سطر فاتورة كما يُدخله المستخدم (قبل التحويل إلى الوحدات الأساسية).
 class InvoiceLineInput {
@@ -71,6 +78,14 @@ class AccountingService {
 
   Database get _database => _db.db;
 
+  /// اسم الفاعل الحالي في سجل التدقيق (يُضبط عند تسجيل الدخول).
+  String actorName = 'admin';
+
+  /// ضبط اسم الفاعل الحالي في سجل التدقيق.
+  void setActor(String name) {
+    actorName = name;
+  }
+
   // ---------- أدوات داخلية ----------
 
   Future<void> _audit(
@@ -81,12 +96,61 @@ class AccountingService {
     String? details,
   ]) async {
     await ex.insert('audit_log', <String, Object?>{
-      'actor': 'admin',
+      'actor': actorName,
       'action': action,
       'entity': entity,
       'entity_id': entityId,
       'details': details,
       'created_at': todayIsoString(),
+    });
+  }
+
+  /// رقم الحساب النقدي الافتراضي؛ يرمي [StateError] إن لم يوجد.
+  Future<int> _defaultCashAccountId(DatabaseExecutor ex) async {
+    final List<Map<String, Object?>> rows = await ex.query(
+      'cash_accounts',
+      columns: <String>['id'],
+      where: 'is_default = 1',
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw StateError('No default cash account found');
+    }
+    return rows.first['id'] as int;
+  }
+
+  /// قيد حركة صندوق/بنك واحدة. يتحقق من الاتجاه ('in'/'out')
+  /// ومن أن المبلغ موجب.
+  Future<void> _postCashMovement(
+    DatabaseExecutor ex, {
+    required int cashAccountId,
+    required String date,
+    required String direction,
+    required int amountMinor,
+    required String currency,
+    required double exchangeRate,
+    required String type,
+    String? refType,
+    int? refId,
+    String? notes,
+  }) async {
+    if (direction != 'in' && direction != 'out') {
+      throw ArgumentError("direction must be 'in' or 'out'");
+    }
+    if (amountMinor <= 0) {
+      throw ArgumentError('amountMinor must be positive');
+    }
+    await ex.insert('cash_movements', <String, Object?>{
+      'cash_account_id': cashAccountId,
+      'date': date,
+      'direction': direction,
+      'amount_minor': amountMinor,
+      'currency': currency,
+      'exchange_rate': exchangeRate,
+      'type': type,
+      'ref_type': refType,
+      'ref_id': refId,
+      'notes': notes,
     });
   }
 
@@ -552,6 +616,8 @@ class AccountingService {
     int paidMinor = 0,
     int transportCostMinor = 0,
     String? notes,
+    int? cashAccountId,
+    String? dueDate,
   }) async {
     if (lines.isEmpty) {
       throw ArgumentError('Invoice must have at least one line');
@@ -620,8 +686,25 @@ class AccountingService {
         'transport_minor': transportCostMinor,
         'total_minor': total,
         'paid_minor': paidMinor,
+        'due_date': dueDate,
         'status': 'approved',
       });
+      if (paidMinor > 0) {
+        final int accountId =
+            cashAccountId ?? await _defaultCashAccountId(txn);
+        await _postCashMovement(
+          txn,
+          cashAccountId: accountId,
+          date: date,
+          direction: 'in',
+          amountMinor: paidMinor,
+          currency: currency,
+          exchangeRate: exchangeRate,
+          type: 'sale_paid',
+          refType: 'sales_invoice',
+          refId: invoiceId,
+        );
+      }
       for (final entry in resolved) {
         await txn.insert('sales_lines', <String, Object?>{
           'invoice_id': invoiceId,
@@ -687,6 +770,8 @@ class AccountingService {
     int transportCostMinor = 0,
     String? notes,
     String? batchExpiryDate,
+    int? cashAccountId,
+    String? dueDate,
   }) async {
     if (lines.isEmpty) {
       throw ArgumentError('Invoice must have at least one line');
@@ -756,8 +841,25 @@ class AccountingService {
         'transport_minor': transportCostMinor,
         'total_minor': total,
         'paid_minor': paidMinor,
+        'due_date': dueDate,
         'status': 'approved',
       });
+      if (paidMinor > 0) {
+        final int accountId =
+            cashAccountId ?? await _defaultCashAccountId(txn);
+        await _postCashMovement(
+          txn,
+          cashAccountId: accountId,
+          date: date,
+          direction: 'out',
+          amountMinor: paidMinor,
+          currency: currency,
+          exchangeRate: exchangeRate,
+          type: 'purchase_paid',
+          refType: 'purchase_invoice',
+          refId: invoiceId,
+        );
+      }
       for (final entry in resolved) {
         final int costPerBase =
             (entry.line.unitPriceMinor / entry.factor).round();
@@ -1030,6 +1132,7 @@ class AccountingService {
     required double exchangeRate,
     int? refInvoiceId,
     String method = 'نقد',
+    int? cashAccountId,
   }) async {
     if (partyType != 'customer' && partyType != 'supplier') {
       throw ArgumentError('partyType must be customer or supplier');
@@ -1042,6 +1145,8 @@ class AccountingService {
     }
     final String date = todayIsoString();
     final int id = await _database.transaction((Transaction txn) async {
+      final int accountId =
+          cashAccountId ?? await _defaultCashAccountId(txn);
       final int paymentId = await txn.insert('payments', <String, Object?>{
         'party_type': partyType,
         'party_id': partyId,
@@ -1051,7 +1156,20 @@ class AccountingService {
         'exchange_rate': exchangeRate,
         'method': method,
         'ref_invoice_id': refInvoiceId,
+        'cash_account_id': accountId,
       });
+      await _postCashMovement(
+        txn,
+        cashAccountId: accountId,
+        date: date,
+        direction: partyType == 'customer' ? 'in' : 'out',
+        amountMinor: amountMinor,
+        currency: currency,
+        exchangeRate: exchangeRate,
+        type: 'payment',
+        refType: 'payment',
+        refId: paymentId,
+      );
       await _audit(txn, 'create', 'payment', paymentId,
           '$partyType $partyId amount $amountMinor $currency');
       return paymentId;
@@ -1152,14 +1270,29 @@ class AccountingService {
         final String baseCurrency = settings.isEmpty
             ? 'SAR'
             : settings.first['value'] as String;
-        await txn.insert('expenses', <String, Object?>{
+        final int defaultAccountId = await _defaultCashAccountId(txn);
+        final int expenseId = await txn.insert('expenses', <String, Object?>{
           'category': 'نقل',
           'date': date,
           'amount_minor': transportCostMinor,
           'currency': baseCurrency,
           'exchange_rate': 1.0,
           'notes': 'تحويل رقم $id',
+          'cash_account_id': defaultAccountId,
         });
+        await _postCashMovement(
+          txn,
+          cashAccountId: defaultAccountId,
+          date: date,
+          direction: 'out',
+          amountMinor: transportCostMinor,
+          currency: baseCurrency,
+          exchangeRate: 1.0,
+          type: 'expense',
+          refType: 'expense',
+          refId: expenseId,
+          notes: 'تحويل رقم $id',
+        );
       }
       await _audit(txn, 'create', 'transfer', id,
           'item $itemId qty $qtyBase from $fromWarehouseId '
@@ -1176,6 +1309,7 @@ class AccountingService {
     required String currency,
     required double exchangeRate,
     String? notes,
+    int? cashAccountId,
   }) async {
     if (category.trim().isEmpty) {
       throw ArgumentError('Expense category must not be empty');
@@ -1188,6 +1322,8 @@ class AccountingService {
     }
     final String date = todayIsoString();
     final int id = await _database.transaction((Transaction txn) async {
+      final int accountId =
+          cashAccountId ?? await _defaultCashAccountId(txn);
       final int expenseId = await txn.insert('expenses', <String, Object?>{
         'category': category.trim(),
         'date': date,
@@ -1195,7 +1331,21 @@ class AccountingService {
         'currency': currency,
         'exchange_rate': exchangeRate,
         'notes': notes,
+        'cash_account_id': accountId,
       });
+      await _postCashMovement(
+        txn,
+        cashAccountId: accountId,
+        date: date,
+        direction: 'out',
+        amountMinor: amountMinor,
+        currency: currency,
+        exchangeRate: exchangeRate,
+        type: 'expense',
+        refType: 'expense',
+        refId: expenseId,
+        notes: notes,
+      );
       await _audit(txn, 'create', 'expense', expenseId, category.trim());
       return expenseId;
     });
@@ -1204,23 +1354,22 @@ class AccountingService {
 
   // ---------- التقارير والاستعلامات ----------
 
-  /// رصيد الصندوق بالوحدات الصغرى للعملة الأساسية:
-  /// مدفوع فواتير البيع + تحصيلات العملاء − مدفوع فواتير الشراء −
-  /// سدادات الموردين − المصروفات (كلها محوَّلة بسعر صرف قيدها).
+  /// رصيد الصندوق الإجمالي بالوحدات الصغرى للعملة الأساسية (v2):
+  /// مجموع الأرصدة الافتتاحية للحسابات النقدية (مخزَّنة أصلاً
+  /// بالعملة الأساسية) + حركات الصندوق (دخول موجبة، خروج سالبة،
+  /// كل حركة محوَّلة بسعر صرف قيدها). كل مدفوعات الفواتير
+  /// والتحصيلات والمصروفات تُسجَّل كحركات صندوق، فتطابق هذه
+  /// الصيغة صيغة v1 القديمة على بيانات v1 المرحَّلة.
   Future<int> cashBalanceMinor() async {
     final List<Map<String, Object?>> rows = await _database.rawQuery(
       'SELECT '
-      '(SELECT COALESCE(SUM(paid_minor * exchange_rate), 0) '
-      ' FROM sales_invoices) '
-      '+ (SELECT COALESCE(SUM(amount_minor * exchange_rate), 0) '
-      ' FROM payments WHERE party_type = ?) '
-      '- (SELECT COALESCE(SUM(paid_minor * exchange_rate), 0) '
-      ' FROM purchase_invoices) '
-      '- (SELECT COALESCE(SUM(amount_minor * exchange_rate), 0) '
-      ' FROM payments WHERE party_type = ?) '
-      '- (SELECT COALESCE(SUM(amount_minor * exchange_rate), 0) '
-      ' FROM expenses) AS v',
-      <Object?>['customer', 'supplier'],
+      '(SELECT COALESCE(SUM(opening_balance_minor), 0) '
+      ' FROM cash_accounts) '
+      '+ (SELECT COALESCE(SUM(CASE WHEN direction = ? '
+      ' THEN amount_minor * exchange_rate '
+      ' ELSE -amount_minor * exchange_rate END), 0) '
+      ' FROM cash_movements) AS v',
+      <Object?>['in'],
     );
     return (rows.first['v'] as num).round();
   }

@@ -23,9 +23,9 @@ String daysFromTodayIsoString(int days) {
   return '${date.year}-$month-$day';
 }
 
-/// قاعدة بيانات التطبيق (مخطط الإصدار 1).
+/// قاعدة بيانات التطبيق (مخطط الإصدار 2).
 class AppDatabase {
-  static const int schemaVersion = 1;
+  static const int schemaVersion = 2;
 
   static const String fileName = 'accounting.db';
 
@@ -69,6 +69,7 @@ class AppDatabase {
       options: OpenDatabaseOptions(
         version: schemaVersion,
         onCreate: _onCreate,
+        onUpgrade: _onUpgrade,
       ),
     );
     return _db!;
@@ -326,6 +327,247 @@ class AppDatabase {
     );
 
     await _seed(db);
+
+    // قاعدة جديدة تُبنى مباشرة على مخطط v2: بعد DDL وبذرة v1 تُطبَّق
+    // خطوات الترحيل نفسها التي تُطبَّق على قاعدة v1 موجودة، فتتساوى
+    // القاعدتان (جديدة/مرحَّلة).
+    await _migrateV1ToV2(db);
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await _migrateV1ToV2(db);
+    }
+  }
+
+  Future<bool> _columnExists(
+    DatabaseExecutor db,
+    String table,
+    String column,
+  ) async {
+    final List<Map<String, Object?>> rows =
+        await db.rawQuery('PRAGMA table_info($table)');
+    return rows.any((Map<String, Object?> row) => row['name'] == column);
+  }
+
+  /// الترحيل v1 → v2: إضافة فقط، بلا حذف لأي جدول أو عمود أو صف.
+  /// آمن ضد التشغيل المكرر حيثما كان رخيصاً: جداول وفهارس
+  /// بـ IF NOT EXISTS، وأعمدة بعد فحص PRAGMA، وبذور بعد SELECT أولاً،
+  /// وتعبئة خلفية (backfill) لحركات الصندوق فقط إن كان جدول
+  /// cash_movements فارغاً.
+  Future<void> _migrateV1ToV2(DatabaseExecutor db) async {
+    // --- جداول جديدة ---
+    await db.execute(
+      'CREATE TABLE IF NOT EXISTS cash_accounts('
+      'id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'name TEXT UNIQUE NOT NULL, '
+      "type TEXT NOT NULL CHECK(type IN ('cash','bank')), "
+      'currency TEXT NOT NULL, '
+      'opening_balance_minor INTEGER NOT NULL DEFAULT 0, '
+      'is_default INTEGER NOT NULL DEFAULT 0, '
+      'created_at TEXT NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE IF NOT EXISTS cash_movements('
+      'id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'cash_account_id INTEGER NOT NULL, '
+      'date TEXT NOT NULL, '
+      "direction TEXT NOT NULL CHECK(direction IN ('in','out')), "
+      'amount_minor INTEGER NOT NULL, '
+      'currency TEXT NOT NULL, '
+      'exchange_rate REAL NOT NULL, '
+      'type TEXT NOT NULL, '
+      'ref_type TEXT, '
+      'ref_id INTEGER, '
+      'notes TEXT)',
+    );
+    await db.execute(
+      'CREATE TABLE IF NOT EXISTS cheques('
+      'id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      "direction TEXT NOT NULL CHECK(direction IN ('received','issued')), "
+      "party_type TEXT NOT NULL CHECK(party_type IN ('customer','supplier')), "
+      'party_id INTEGER NOT NULL, '
+      'amount_minor INTEGER NOT NULL, '
+      'currency TEXT NOT NULL, '
+      'exchange_rate REAL NOT NULL, '
+      'cheque_no TEXT, '
+      'bank_name TEXT, '
+      'issue_date TEXT NOT NULL, '
+      'due_date TEXT NOT NULL, '
+      "status TEXT NOT NULL DEFAULT 'pending' "
+      "CHECK(status IN ('pending','cleared','bounced','returned')), "
+      'ref_invoice_id INTEGER, '
+      'cleared_payment_id INTEGER, '
+      'cash_account_id INTEGER, '
+      'notes TEXT, '
+      'created_at TEXT NOT NULL)',
+    );
+
+    // --- أعمدة جديدة (بعد فحص وجودها) ---
+    if (!await _columnExists(db, 'users', 'pin_hash')) {
+      await db.execute('ALTER TABLE users ADD COLUMN pin_hash TEXT');
+    }
+    if (!await _columnExists(db, 'users', 'pin_salt')) {
+      await db.execute('ALTER TABLE users ADD COLUMN pin_salt TEXT');
+    }
+    if (!await _columnExists(db, 'sales_invoices', 'due_date')) {
+      await db.execute('ALTER TABLE sales_invoices ADD COLUMN due_date TEXT');
+    }
+    if (!await _columnExists(db, 'purchase_invoices', 'due_date')) {
+      await db
+          .execute('ALTER TABLE purchase_invoices ADD COLUMN due_date TEXT');
+    }
+    if (!await _columnExists(db, 'payments', 'cash_account_id')) {
+      await db
+          .execute('ALTER TABLE payments ADD COLUMN cash_account_id INTEGER');
+    }
+    if (!await _columnExists(db, 'expenses', 'cash_account_id')) {
+      await db
+          .execute('ALTER TABLE expenses ADD COLUMN cash_account_id INTEGER');
+    }
+
+    // --- فهارس جديدة ---
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_cash_movements_account_date '
+      'ON cash_movements(cash_account_id, date DESC, id DESC)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_cash_movements_ref '
+      'ON cash_movements(ref_type, ref_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_cheques_status_due '
+      'ON cheques(status, due_date)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_cheques_party '
+      'ON cheques(party_type, party_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_cheques_due ON cheques(due_date)',
+    );
+
+    // --- بذرة الأدوار (فقط إن لم تكن موجودة؛ جدول roles بلا UNIQUE
+    // على name، لذا يُفحص بـ SELECT أولاً) ---
+    const Map<String, String> roles = <String, String>{
+      'admin': '*',
+      'accountant':
+          'sales.view,sales.create,sales.return,purchases.view,'
+          'purchases.create,purchases.return,items.view,stock.view,'
+          'stock.transfer,customers.view,customers.manage,'
+          'customers.collect,suppliers.view,suppliers.manage,'
+          'suppliers.pay,cash.view,cash.manage,cash.transfer,'
+          'cheques.view,cheques.manage,collections.view,'
+          'collections.collect,aging.view,reports.view',
+      'cashier': 'sales.view,sales.create,customers.view,'
+          'customers.collect,cash.view',
+      'viewer': 'sales.view,purchases.view,items.view,stock.view,'
+          'customers.view,suppliers.view,cash.view,cheques.view,'
+          'collections.view,aging.view,reports.view',
+    };
+    for (final MapEntry<String, String> role in roles.entries) {
+      final List<Map<String, Object?>> existing = await db.query(
+        'roles',
+        columns: <String>['id'],
+        where: 'name = ?',
+        whereArgs: <Object?>[role.key],
+        limit: 1,
+      );
+      if (existing.isEmpty) {
+        await db.insert('roles', <String, Object?>{
+          'name': role.key,
+          'permissions': role.value,
+        });
+      }
+    }
+
+    // --- الحساب النقدي الافتراضي ---
+    final List<Map<String, Object?>> existingDefault = await db.query(
+      'cash_accounts',
+      columns: <String>['id'],
+      where: 'is_default = 1',
+      limit: 1,
+    );
+    late final int defaultAccountId;
+    if (existingDefault.isEmpty) {
+      final List<Map<String, Object?>> settings = await db.query(
+        'settings',
+        columns: <String>['value'],
+        where: 'key = ?',
+        whereArgs: <Object?>['base_currency'],
+        limit: 1,
+      );
+      final String baseCurrency =
+          settings.isEmpty ? 'SAR' : settings.first['value'] as String;
+      defaultAccountId = await db.insert('cash_accounts', <String, Object?>{
+        'name': 'الصندوق الرئيسي',
+        'type': 'cash',
+        'currency': baseCurrency,
+        'opening_balance_minor': 0,
+        'is_default': 1,
+        'created_at': todayIsoString(),
+      });
+    } else {
+      defaultAccountId = existingDefault.first['id'] as int;
+    }
+
+    // --- تعبئة خلفية لحركات الصندوق عن أموال ما قبل v2 ---
+    // تُنفَّذ فقط إن كان الجدول فارغاً، حتى لا تتكرر عند تشغيل
+    // مكرر للترحيل.
+    final List<Map<String, Object?>> movementCount = await db.rawQuery(
+      'SELECT COUNT(*) AS c FROM cash_movements',
+    );
+    if ((movementCount.first['c'] as num).toInt() == 0) {
+      await db.execute(
+        'INSERT INTO cash_movements(cash_account_id, date, direction, '
+        'amount_minor, currency, exchange_rate, type, ref_type, ref_id, '
+        'notes) SELECT ?, date, ?, paid_minor, currency, exchange_rate, '
+        "?, 'sales_invoice', id, NULL FROM sales_invoices "
+        'WHERE paid_minor > 0',
+        <Object?>[defaultAccountId, 'in', 'sale_paid'],
+      );
+      await db.execute(
+        'INSERT INTO cash_movements(cash_account_id, date, direction, '
+        'amount_minor, currency, exchange_rate, type, ref_type, ref_id, '
+        'notes) SELECT ?, date, ?, paid_minor, currency, exchange_rate, '
+        "?, 'purchase_invoice', id, NULL FROM purchase_invoices "
+        'WHERE paid_minor > 0',
+        <Object?>[defaultAccountId, 'out', 'purchase_paid'],
+      );
+      await db.execute(
+        'INSERT INTO cash_movements(cash_account_id, date, direction, '
+        'amount_minor, currency, exchange_rate, type, ref_type, ref_id, '
+        'notes) SELECT ?, date, CASE WHEN party_type = ? THEN ? ELSE ? '
+        'END, amount_minor, currency, exchange_rate, ?, ?, id, NULL '
+        'FROM payments',
+        <Object?>[
+          defaultAccountId,
+          'customer',
+          'in',
+          'out',
+          'payment',
+          'payment',
+        ],
+      );
+      await db.execute(
+        'INSERT INTO cash_movements(cash_account_id, date, direction, '
+        'amount_minor, currency, exchange_rate, type, ref_type, ref_id, '
+        'notes) SELECT ?, date, ?, amount_minor, currency, exchange_rate, '
+        "?, 'expense', id, NULL FROM expenses",
+        <Object?>[defaultAccountId, 'out', 'expense'],
+      );
+    }
+    // ربط الدفعات والمصروفات السابقة بالحساب الافتراضي (فقط الفارغة).
+    await db.rawUpdate(
+      'UPDATE payments SET cash_account_id = ? '
+      'WHERE cash_account_id IS NULL',
+      <Object?>[defaultAccountId],
+    );
+    await db.rawUpdate(
+      'UPDATE expenses SET cash_account_id = ? '
+      'WHERE cash_account_id IS NULL',
+      <Object?>[defaultAccountId],
+    );
   }
 
   Future<void> _seed(Database db) async {
