@@ -1,0 +1,21 @@
+// Microsoft Visual C++ generated resource script.
+//
+#include "resource.h"
+
+#define APSTUDIO_READONLY_SYMBOLS
+#include "windows.h"
+#undef APSTUDIO_READONLY_SYMBOLS
+
+IDI_APP_ICON ICON "resources\\app_icon.ico"
+
+#if defined(_M_IX86)
+  #define MANIFEST_PROCESSOR_ARCHITECTURE "x86"
+#elif defined(_M_IA64)
+  #define MANIFEST_PROCESSOR_ARCHITECTURE "ia64"
+#elif defined(_M_X64)
+  #define MANIFEST_PROCESSOR_ARCHITECTURE "amd64"
+#else
+  #define MANIFEST_PROCESSOR_ARCHITECTURE "*"
+#endif
+
+1 24 "runner.exe.manifest"
