@@ -251,6 +251,80 @@ class AppDatabase {
       'ON purchase_lines(invoice_id)',
     );
 
+    // فهارس قابلية التوسع (مخطط v1، قبل أي إصدار): كل عمود يُستخدم في
+    // ربط أو بحث أو ترتيب أو تجميع على بيانات كبيرة. بدونها يتحول كل
+    // رصيد وكشف وقائمة إلى مسح كامل للجدول عند آلاف السجلات.
+    await db.execute('CREATE INDEX idx_items_name ON items(name)');
+    await db.execute('CREATE INDEX idx_items_barcode ON items(barcode)');
+    await db.execute(
+      'CREATE INDEX idx_customers_name ON customers(name)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_suppliers_name ON suppliers(name)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_sales_invoices_customer '
+      'ON sales_invoices(customer_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_sales_invoices_date '
+      'ON sales_invoices(date DESC, id DESC)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_purchase_invoices_supplier '
+      'ON purchase_invoices(supplier_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_purchase_invoices_date '
+      'ON purchase_invoices(date DESC, id DESC)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_sales_returns_invoice '
+      'ON sales_returns(invoice_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_purchase_returns_invoice '
+      'ON purchase_returns(invoice_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_sales_return_lines_return '
+      'ON sales_return_lines(return_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_purchase_return_lines_return '
+      'ON purchase_return_lines(return_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_payments_party '
+      'ON payments(party_type, party_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_payments_party_date '
+      'ON payments(party_type, date)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_stock_moves_batch ON stock_moves(batch_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_stock_moves_warehouse_item '
+      'ON stock_moves(warehouse_id, item_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_item_batches_item_warehouse '
+      'ON item_batches(item_id, warehouse_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_item_batches_expiry ON item_batches(expiry_date)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_exchange_rates_currency '
+      'ON exchange_rates(currency, date DESC, id DESC)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_transfers_date '
+      'ON transfers(date DESC, id DESC)',
+    );
+
     await _seed(db);
   }
 

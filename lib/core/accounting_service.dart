@@ -90,6 +90,18 @@ class AccountingService {
     });
   }
 
+  /// نمط LIKE للبحث ببداية النص مع هروب محارف البدل (%, _) وشرطة
+  /// الهروب نفسها، حتى يبقى البحث مستخدماً فهرس الاسم/الباركود ولا
+  /// يتحول إلى مسح كامل. البحث هنا ببداية الاسم (بادئة) عمداً:
+  /// LIKE '%نص%' لا يستطيع استخدام أي فهرس.
+  static String likePrefixPattern(String query) {
+    final String escaped = query
+        .replaceAll(r'\', r'\\')
+        .replaceAll('%', r'\%')
+        .replaceAll('_', r'\_');
+    return '$escaped%';
+  }
+
   /// معامل تحويل وحدة إلى الوحدة الأساسية للصنف.
   /// الوحدة الأساسية معاملها 1 حتى لو لم تُسجَّل في item_units.
   Future<double> _factorFor(
@@ -1235,22 +1247,30 @@ class AccountingService {
 
   /// الأصناف التي رصيدها الإجمالي أقل من حدها الأدنى.
   /// كل عنصر: {item_id, name, total_qty, min_stock}.
-  Future<List<Map<String, Object?>>> lowStockItems() async {
+  /// النتيجة محدودة بـ [limit] لأنها تُعرض كملخص في الرئيسية؛
+  /// الرصيد الإجمالي يأتي من تجميع stock_moves بفهرس (item_id).
+  Future<List<Map<String, Object?>>> lowStockItems({
+    int limit = 100,
+  }) async {
     return _database.rawQuery(
       'SELECT i.id AS item_id, i.name AS name, '
       'COALESCE(SUM(s.qty_base), 0) AS total_qty, '
       'i.min_stock AS min_stock '
       'FROM items i LEFT JOIN stock_moves s ON s.item_id = i.id '
       'GROUP BY i.id HAVING total_qty < i.min_stock '
-      'ORDER BY i.name',
+      'ORDER BY i.name LIMIT ?',
+      <Object?>[limit],
     );
   }
 
   /// الدفعات التي تنتهي خلال [withinDays] يوماً (بما فيها المنتهية)
   /// وما زال فيها رصيد. كل عنصر: {batch_id, item_id, item_name,
   /// warehouse_id, expiry_date, qty_base}.
+  /// النتيجة محدودة بـ [limit] لأنها تُعرض كملخص في الرئيسية؛
+  /// الربط مع الحركات يستخدم فهرس stock_moves(batch_id).
   Future<List<Map<String, Object?>>> expiringBatches({
     int withinDays = 30,
+    int limit = 100,
   }) async {
     final String cutoff = daysFromTodayIsoString(withinDays);
     return _database.rawQuery(
@@ -1263,24 +1283,204 @@ class AccountingService {
       'LEFT JOIN stock_moves m ON m.batch_id = b.id '
       'WHERE b.expiry_date IS NOT NULL AND b.expiry_date <= ? '
       'GROUP BY b.id HAVING COALESCE(SUM(m.qty_base), 0) > 0 '
-      'ORDER BY b.expiry_date ASC',
-      <Object?>[cutoff],
+      'ORDER BY b.expiry_date ASC LIMIT ?',
+      <Object?>[cutoff, limit],
     );
   }
 
-  /// كل الأصناف.
-  Future<List<Map<String, Object?>>> listItems() async {
-    return _database.query('items', orderBy: 'name ASC');
+  /// صفحة من الأصناف مرتبة بالاسم. [query] بحث ببداية الاسم أو
+  /// الباركود (يستخدم فهرسي idx_items_name وidx_items_barcode).
+  /// حد افتراضي 100 حتى لا تحمل أي واجهة كل الأصناف دفعة واحدة.
+  Future<List<Map<String, Object?>>> listItems({
+    int limit = 100,
+    int offset = 0,
+    String? query,
+  }) async {
+    final String? q = query?.trim();
+    if (q == null || q.isEmpty) {
+      return _database.query(
+        'items',
+        orderBy: 'name ASC',
+        limit: limit,
+        offset: offset,
+      );
+    }
+    final String pattern = likePrefixPattern(q);
+    return _database.rawQuery(
+      "SELECT * FROM items WHERE name LIKE ? ESCAPE '\\' "
+      "OR barcode LIKE ? ESCAPE '\\' "
+      'ORDER BY name ASC LIMIT ? OFFSET ?',
+      <Object?>[pattern, pattern, limit, offset],
+    );
   }
 
-  /// كل العملاء.
-  Future<List<Map<String, Object?>>> listCustomers() async {
-    return _database.query('customers', orderBy: 'name ASC');
+  /// صفحة من الأصناف مع رصيدها الإجمالي (total_qty) في استعلام
+  /// واحد — بديل N+1 الذي كان يستدعي itemStockByWarehouse لكل صنف.
+  /// التجميع يتم على stock_moves بفهرس (item_id, warehouse_id).
+  Future<List<Map<String, Object?>>> listItemsWithTotalStock({
+    int limit = 50,
+    int offset = 0,
+    String? query,
+  }) async {
+    final String? q = query?.trim();
+    final List<Object?> args = <Object?>[];
+    final StringBuffer sql = StringBuffer(
+      'SELECT i.*, COALESCE(t.total_qty, 0) AS total_qty FROM items i '
+      'LEFT JOIN (SELECT item_id, SUM(qty_base) AS total_qty '
+      'FROM stock_moves GROUP BY item_id) t ON t.item_id = i.id ',
+    );
+    if (q != null && q.isNotEmpty) {
+      final String pattern = likePrefixPattern(q);
+      sql.write(
+        "WHERE (i.name LIKE ? ESCAPE '\\' OR i.barcode LIKE ? ESCAPE '\\') ",
+      );
+      args.addAll(<Object?>[pattern, pattern]);
+    }
+    sql.write('ORDER BY i.name ASC LIMIT ? OFFSET ?');
+    args.addAll(<Object?>[limit, offset]);
+    return _database.rawQuery(sql.toString(), args);
   }
 
-  /// كل الموردين.
-  Future<List<Map<String, Object?>>> listSuppliers() async {
-    return _database.query('suppliers', orderBy: 'name ASC');
+  /// صفحة من الأصناف مع كميتها في مستودع واحد (qty_base) في استعلام
+  /// واحد — بديل N+1 الذي كان يستدعي stockOf لكل صنف.
+  Future<List<Map<String, Object?>>> stockByWarehouse(
+    int warehouseId, {
+    int limit = 50,
+    int offset = 0,
+    String? query,
+  }) async {
+    final String? q = query?.trim();
+    final List<Object?> args = <Object?>[warehouseId];
+    final StringBuffer sql = StringBuffer(
+      'SELECT i.*, COALESCE(SUM(m.qty_base), 0) AS qty_base '
+      'FROM items i LEFT JOIN stock_moves m '
+      'ON m.item_id = i.id AND m.warehouse_id = ? ',
+    );
+    if (q != null && q.isNotEmpty) {
+      final String pattern = likePrefixPattern(q);
+      sql.write(
+        "WHERE (i.name LIKE ? ESCAPE '\\' OR i.barcode LIKE ? ESCAPE '\\') ",
+      );
+      args.addAll(<Object?>[pattern, pattern]);
+    }
+    sql.write('GROUP BY i.id ORDER BY i.name ASC LIMIT ? OFFSET ?');
+    args.addAll(<Object?>[limit, offset]);
+    return _database.rawQuery(sql.toString(), args);
+  }
+
+  /// صفحة من العملاء مرتبة بالاسم، مع بحث اختياري ببداية الاسم.
+  Future<List<Map<String, Object?>>> listCustomers({
+    int limit = 100,
+    int offset = 0,
+    String? query,
+  }) async {
+    final String? q = query?.trim();
+    if (q == null || q.isEmpty) {
+      return _database.query(
+        'customers',
+        orderBy: 'name ASC',
+        limit: limit,
+        offset: offset,
+      );
+    }
+    return _database.rawQuery(
+      "SELECT * FROM customers WHERE name LIKE ? ESCAPE '\\' "
+      'ORDER BY name ASC LIMIT ? OFFSET ?',
+      <Object?>[likePrefixPattern(q), limit, offset],
+    );
+  }
+
+  /// صفحة من العملاء مع أرصدتهم (balance_minor) في استعلام واحد —
+  /// بديل N+1 الذي كان يستدعي customerBalanceMinor (4 استعلامات)
+  /// لكل عميل. كل تجميع فرعي يستخدم فهرس عمود الربط.
+  Future<List<Map<String, Object?>>> listCustomersWithBalances({
+    int limit = 50,
+    int offset = 0,
+    String? query,
+  }) async {
+    const String balanceSql =
+        '(SELECT COALESCE(SUM(total_minor * exchange_rate), 0) '
+        'FROM sales_invoices WHERE customer_id = c.id) '
+        '- (SELECT COALESCE(SUM(paid_minor * exchange_rate), 0) '
+        'FROM sales_invoices WHERE customer_id = c.id) '
+        '- (SELECT COALESCE(SUM(r.total_minor * i.exchange_rate), 0) '
+        'FROM sales_returns r '
+        'JOIN sales_invoices i ON i.id = r.invoice_id '
+        'WHERE i.customer_id = c.id) '
+        '- (SELECT COALESCE(SUM(amount_minor * exchange_rate), 0) '
+        "FROM payments WHERE party_type = 'customer' "
+        'AND party_id = c.id) AS balance_minor';
+    final String? q = query?.trim();
+    if (q == null || q.isEmpty) {
+      return _database.rawQuery(
+        'SELECT c.*, $balanceSql FROM customers c '
+        'ORDER BY c.name ASC LIMIT ? OFFSET ?',
+        <Object?>[limit, offset],
+      );
+    }
+    return _database.rawQuery(
+      'SELECT c.*, $balanceSql FROM customers c '
+      "WHERE c.name LIKE ? ESCAPE '\\' "
+      'ORDER BY c.name ASC LIMIT ? OFFSET ?',
+      <Object?>[likePrefixPattern(q), limit, offset],
+    );
+  }
+
+  /// صفحة من الموردين مرتبة بالاسم، مع بحث اختياري ببداية الاسم.
+  Future<List<Map<String, Object?>>> listSuppliers({
+    int limit = 100,
+    int offset = 0,
+    String? query,
+  }) async {
+    final String? q = query?.trim();
+    if (q == null || q.isEmpty) {
+      return _database.query(
+        'suppliers',
+        orderBy: 'name ASC',
+        limit: limit,
+        offset: offset,
+      );
+    }
+    return _database.rawQuery(
+      "SELECT * FROM suppliers WHERE name LIKE ? ESCAPE '\\' "
+      'ORDER BY name ASC LIMIT ? OFFSET ?',
+      <Object?>[likePrefixPattern(q), limit, offset],
+    );
+  }
+
+  /// صفحة من الموردين مع أرصدتهم (balance_minor) في استعلام واحد —
+  /// بديل N+1 الذي كان يستدعي supplierBalanceMinor لكل مورّد.
+  Future<List<Map<String, Object?>>> listSuppliersWithBalances({
+    int limit = 50,
+    int offset = 0,
+    String? query,
+  }) async {
+    const String balanceSql =
+        '(SELECT COALESCE(SUM(total_minor * exchange_rate), 0) '
+        'FROM purchase_invoices WHERE supplier_id = c.id) '
+        '- (SELECT COALESCE(SUM(paid_minor * exchange_rate), 0) '
+        'FROM purchase_invoices WHERE supplier_id = c.id) '
+        '- (SELECT COALESCE(SUM(r.total_minor * i.exchange_rate), 0) '
+        'FROM purchase_returns r '
+        'JOIN purchase_invoices i ON i.id = r.invoice_id '
+        'WHERE i.supplier_id = c.id) '
+        '- (SELECT COALESCE(SUM(amount_minor * exchange_rate), 0) '
+        "FROM payments WHERE party_type = 'supplier' "
+        'AND party_id = c.id) AS balance_minor';
+    final String? q = query?.trim();
+    if (q == null || q.isEmpty) {
+      return _database.rawQuery(
+        'SELECT c.*, $balanceSql FROM suppliers c '
+        'ORDER BY c.name ASC LIMIT ? OFFSET ?',
+        <Object?>[limit, offset],
+      );
+    }
+    return _database.rawQuery(
+      'SELECT c.*, $balanceSql FROM suppliers c '
+      "WHERE c.name LIKE ? ESCAPE '\\' "
+      'ORDER BY c.name ASC LIMIT ? OFFSET ?',
+      <Object?>[likePrefixPattern(q), limit, offset],
+    );
   }
 
   /// كل المستودعات.
@@ -1288,25 +1488,47 @@ class AccountingService {
     return _database.query('warehouses', orderBy: 'id ASC');
   }
 
-  /// فواتير البيع (الأحدث أولاً).
-  Future<List<Map<String, Object?>>> listSalesInvoices() async {
-    return _database.query(
-      'sales_invoices',
-      orderBy: 'date DESC, id DESC',
+  /// صفحة من فواتير البيع (الأحدث أولاً) مع اسم العميل من JOIN
+  /// (customer_name) — فلا تعود القائمة تعرض «عميل #id» بلا اسم.
+  /// الترتيب يستخدم فهرس idx_sales_invoices_date.
+  Future<List<Map<String, Object?>>> listSalesInvoices({
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    return _database.rawQuery(
+      'SELECT s.*, c.name AS customer_name FROM sales_invoices s '
+      'LEFT JOIN customers c ON c.id = s.customer_id '
+      'ORDER BY s.date DESC, s.id DESC LIMIT ? OFFSET ?',
+      <Object?>[limit, offset],
     );
   }
 
-  /// فواتير الشراء (الأحدث أولاً).
-  Future<List<Map<String, Object?>>> listPurchaseInvoices() async {
-    return _database.query(
-      'purchase_invoices',
-      orderBy: 'date DESC, id DESC',
+  /// صفحة من فواتير الشراء (الأحدث أولاً) مع اسم المورّد من JOIN
+  /// (supplier_name).
+  Future<List<Map<String, Object?>>> listPurchaseInvoices({
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    return _database.rawQuery(
+      'SELECT p.*, s.name AS supplier_name FROM purchase_invoices p '
+      'LEFT JOIN suppliers s ON s.id = p.supplier_id '
+      'ORDER BY p.date DESC, p.id DESC LIMIT ? OFFSET ?',
+      <Object?>[limit, offset],
     );
   }
 
-  /// التحويلات بين المستودعات (الأحدث أولاً).
-  Future<List<Map<String, Object?>>> listTransfers() async {
-    return _database.query('transfers', orderBy: 'date DESC, id DESC');
+  /// صفحة من التحويلات بين المستودعات (الأحدث أولاً) مع اسم الصنف
+  /// من JOIN (item_name) — فلا حاجة لتحميل كل الأصناف لمعرفة الاسم.
+  Future<List<Map<String, Object?>>> listTransfers({
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    return _database.rawQuery(
+      'SELECT t.*, i.name AS item_name FROM transfers t '
+      'LEFT JOIN items i ON i.id = t.item_id '
+      'ORDER BY t.date DESC, t.id DESC LIMIT ? OFFSET ?',
+      <Object?>[limit, offset],
+    );
   }
 
   /// وحدات صنف.
