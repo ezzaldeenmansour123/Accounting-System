@@ -1,0 +1,36 @@
+name: accounting
+description: "النظام المحاسبي — تجارة عملاقة عامة لأي نشاط (بتروليات، مبيدات، أسمدة، غذائية، أي تجارة). ديسك توب Windows + أندرويد Flutter، عربي RTL، أوفلاين بالكامل (SQLite)."
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+  flutter: ">=3.22.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  # One SQLite API for Android, Windows and flutter test.
+  # AppDatabase opens the DB with databaseFactoryFfi on ALL platforms
+  # (see lib/core/database.dart), so Android needs the native sqlite3
+  # library shipped by sqlite3_flutter_libs — without it the app crashes
+  # on first DB open on Android. Same pin as SUNNATI / Tilawa.
+  sqflite: ^2.3.0
+  sqflite_common_ffi: ^2.3.0
+  sqlite3_flutter_libs: ^0.5.24
+  path: ^1.9.0
+  path_provider: ^2.1.0
+  shared_preferences: ^2.3.0
+  # Backup import: pick a .db file. 10.3.3 uses flutter.compileSdkVersion
+  # (36 in Flutter 3.35+) — same pin as Tilawa Pro (see its pubspec).
+  file_picker: ^10.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
