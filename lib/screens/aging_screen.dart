@@ -4,6 +4,7 @@ import '../core/accounting_service.dart';
 import '../widgets/data_helpers.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/money_text.dart';
+import '../core/theme.dart';
 
 /// Debt aging: per-party buckets (current, 1–30, 31–60, 61–90, 90+)
 /// for customers and suppliers. Read-only.
@@ -81,7 +82,7 @@ class _AgingScreenState extends State<AgingScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(title, style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
+        const SizedBox(height: AppSpacing.gap),
         if (parties.isEmpty)
           const EmptyState(message: 'لا توجد مديونيات')
         else
@@ -231,7 +232,7 @@ class _AgingScreenState extends State<AgingScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),
@@ -242,10 +243,10 @@ class _AgingScreenState extends State<AgingScreen> {
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(AppSpacing.page),
                     children: [
                       _section('مديونيات العملاء', _customersReport),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: AppSpacing.section),
                       _section('مستحقات الموردين', _suppliersReport),
                     ],
                   ),

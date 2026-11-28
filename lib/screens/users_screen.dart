@@ -5,6 +5,7 @@ import '../core/accounting_service.dart';
 import '../core/permissions.dart';
 import '../widgets/data_helpers.dart';
 import '../widgets/empty_state.dart';
+import '../core/theme.dart';
 
 /// Users and roles: list, add user (name + role + PIN),
 /// change role, reset PIN. Requires 'users.manage'.
@@ -106,7 +107,7 @@ class _UsersScreenState extends State<UsersScreen> {
                           ? 'أدخل الاسم'
                           : null,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 DropdownButtonFormField<String>(
                   initialValue: role,
                   decoration: const InputDecoration(
@@ -127,7 +128,7 @@ class _UsersScreenState extends State<UsersScreen> {
                     }
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 TextFormField(
                   controller: pinController,
                   obscureText: true,
@@ -331,7 +332,7 @@ class _UsersScreenState extends State<UsersScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),

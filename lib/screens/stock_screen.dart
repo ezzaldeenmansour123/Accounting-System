@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../core/accounting_service.dart';
 import '../widgets/data_helpers.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/sortable_table.dart';
+import '../core/theme.dart';
 
 /// Stock view: pick a warehouse, see every item's quantity there,
 /// low-stock highlighting and the batches close to expiry.
@@ -32,6 +34,43 @@ class _StockScreenState extends State<StockScreen> {
   String _query = '';
   bool _hasMore = true;
   int? _warehouseId;
+  String? _sortKey;
+  bool _sortAscending = true;
+
+  /// فرز محلي على الصفوف المحمّلة فقط (انظر تعليق SortableTable).
+  List<Map<String, Object?>> get _sortedRows {
+    if (_sortKey == null) {
+      return _rows;
+    }
+    final sorted = [..._rows];
+    int compare(Map<String, Object?> a, Map<String, Object?> b) {
+      switch (_sortKey) {
+        case 'name':
+          return rowStr(a, ['name']).compareTo(rowStr(b, ['name']));
+        case 'category':
+          return rowStr(a, ['category']).compareTo(rowStr(b, ['category']));
+        case 'qty':
+          return rowDouble(a, ['qty_base', 'qty', 'stock']).compareTo(
+            rowDouble(b, ['qty_base', 'qty', 'stock']),
+          );
+        case 'min_stock':
+          return rowDouble(a, ['min_stock', 'minStock']).compareTo(
+            rowDouble(b, ['min_stock', 'minStock']),
+          );
+        default:
+          return 0;
+      }
+    }
+    sorted.sort((a, b) => _sortAscending ? compare(a, b) : compare(b, a));
+    return sorted;
+  }
+
+  void _onSort(String sortKey, bool ascending) {
+    setState(() {
+      _sortKey = sortKey;
+      _sortAscending = ascending;
+    });
+  }
 
   @override
   void initState() {
@@ -203,7 +242,7 @@ class _StockScreenState extends State<StockScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),
@@ -222,171 +261,204 @@ class _StockScreenState extends State<StockScreen> {
                     )
                   : RefreshIndicator(
                       onRefresh: _load,
-                      child: CustomScrollView(
-                        controller: _scrollController,
-                        slivers: [
-                          SliverPadding(
-                            padding:
-                                const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                            sliver: SliverToBoxAdapter(
-                              child: Column(
-                                crossAxisAlignment:
-                                    CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                            children: [
-                              Expanded(
-                                child: DropdownButtonFormField<int>(
-                                  initialValue: _warehouseId,
-                                  decoration: const InputDecoration(
-                                    labelText: 'المستودع',
-                                    border: OutlineInputBorder(),
-                                  ),
-                                  items: _warehouses.map((warehouse) {
-                                    return DropdownMenuItem<int>(
-                                      value: rowId(warehouse),
-                                      child: Text(
-                                        rowStr(warehouse, ['name']),
-                                      ),
-                                    );
-                                  }).toList(),
-                                  onChanged: _onWarehouseChanged,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              IconButton(
-                                onPressed: _addWarehouse,
-                                icon: const Icon(Icons.add),
-                                tooltip: 'إضافة مستودع',
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: _searchController,
-                            decoration: const InputDecoration(
-                              hintText: 'ابحث ببداية الاسم أو الباركود…',
-                              prefixIcon: Icon(Icons.search),
-                              border: OutlineInputBorder(),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              AppSpacing.page,
+                              AppSpacing.page,
+                              AppSpacing.page,
+                              0,
                             ),
-                            onChanged: _onSearchChanged,
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            'الأصناف',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                      ),
-                    ),
-                  ),
-                          if (_rows.isEmpty)
-                            const SliverToBoxAdapter(
-                              child: EmptyState(
-                                message: 'لا توجد بيانات بعد',
-                              ),
-                            )
-                          else
-                            SliverPadding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                              ),
-                              sliver: SliverList(
-                                delegate: SliverChildBuilderDelegate(
-                                  (context, index) {
-                                    if (index >= _rows.length) {
-                                      return const Padding(
-                                        padding: EdgeInsets.all(16),
-                                        child: Center(
-                                          child:
-                                              CircularProgressIndicator(),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: DropdownButtonFormField<int>(
+                                        initialValue: _warehouseId,
+                                        decoration: const InputDecoration(
+                                          labelText: 'المستودع',
+                                          border: OutlineInputBorder(),
                                         ),
-                                      );
-                                    }
-                                    final row = _rows[index];
-                                    final qty = rowDouble(row, [
-                                      'qty_base',
-                                      'qty',
-                                      'stock',
-                                    ]);
-                                    final minStock = rowDouble(
-                                      row,
-                                      ['min_stock', 'minStock'],
-                                    );
-                                    final isLow =
-                                        minStock > 0 && qty <= minStock;
-                                    return ListTile(
-                                      leading: Icon(
-                                        Icons.inventory_2_outlined,
-                                        color: isLow
-                                            ? Colors.red
-                                            : Theme.of(context)
-                                                .colorScheme
-                                                .primary,
-                                      ),
-                                      title: Text(rowStr(row, ['name'])),
-                                      subtitle: Text(
-                                        rowStr(row, ['category']),
-                                      ),
-                                      trailing: Text(
-                                        '$qty ${rowStr(row, ['base_unit'])}',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          color:
-                                              isLow ? Colors.red : null,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                  childCount: _rows.length +
-                                      (_loadingMore ? 1 : 0),
-                                ),
-                              ),
-                            ),
-                          SliverPadding(
-                            padding:
-                                const EdgeInsets.fromLTRB(16, 24, 16, 16),
-                            sliver: SliverToBoxAdapter(
-                              child: Column(
-                                crossAxisAlignment:
-                                    CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'دفعات قاربت على الانتهاء',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleMedium,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  if (_expiring.isEmpty)
-                                    const EmptyState(
-                                      message: 'لا توجد بيانات بعد',
-                                      icon: Icons.event_outlined,
-                                    )
-                                  else
-                                    ..._expiring.map(
-                                      (row) => ListTile(
-                                        leading: const Icon(
-                                          Icons.event_outlined,
-                                          color: Colors.orange,
-                                        ),
-                                        title: Text(
-                                          rowStr(row, ['item_name', 'name']),
-                                        ),
-                                        subtitle: Text(
-                                          'الكمية: ${rowDouble(row, ['qty_base', 'qty'])}',
-                                        ),
-                                        trailing: Text(
-                                          rowStr(
-                                            row,
-                                            ['expiry_date', 'expiry'],
-                                          ),
-                                        ),
+                                        items: _warehouses.map((warehouse) {
+                                          return DropdownMenuItem<int>(
+                                            value: rowId(warehouse),
+                                            child: Text(
+                                              rowStr(warehouse, ['name']),
+                                            ),
+                                          );
+                                        }).toList(),
+                                        onChanged: _onWarehouseChanged,
                                       ),
                                     ),
-                                ],
+                                    const SizedBox(width: AppSpacing.gap),
+                                    IconButton(
+                                      onPressed: _addWarehouse,
+                                      icon: const Icon(Icons.add),
+                                      tooltip: 'إضافة مستودع',
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: AppSpacing.card),
+                                TextField(
+                                  controller: _searchController,
+                                  decoration: const InputDecoration(
+                                    hintText: 'ابحث ببداية الاسم أو الباركود…',
+                                    prefixIcon: Icon(Icons.search),
+                                    border: OutlineInputBorder(),
+                                  ),
+                                  onChanged: _onSearchChanged,
+                                ),
+                                const SizedBox(height: AppSpacing.page),
+                                const AppSectionHeader(title: 'الأصناف'),
+                                const SizedBox(height: AppSpacing.gap),
+                              ],
+                            ),
+                          ),
+                          if (_rows.isEmpty)
+                            const EmptyState(
+                              message: 'لا توجد بيانات بعد',
+                            )
+                          else
+                            Expanded(
+                              flex: 3,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.page,
+                                ),
+                                child: SortableTable(
+                                  scrollController: _scrollController,
+                                  sortKey: _sortKey,
+                                  sortAscending: _sortAscending,
+                                  onSort: _onSort,
+                                  columns: const [
+                                    SortableColumn(
+                                      label: 'الصنف',
+                                      sortKey: 'name',
+                                    ),
+                                    SortableColumn(
+                                      label: 'الفئة',
+                                      sortKey: 'category',
+                                    ),
+                                    SortableColumn(
+                                      label: 'الكمية',
+                                      sortKey: 'qty',
+                                      numeric: true,
+                                    ),
+                                    SortableColumn(
+                                      label: 'الحد الأدنى',
+                                      sortKey: 'min_stock',
+                                      numeric: true,
+                                    ),
+                                  ],
+                                  rows: [
+                                    for (final row in _sortedRows)
+                                      SortableRow(
+                                        cells: [
+                                          Text(
+                                            rowStr(row, ['name']),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          Text(
+                                            rowStr(row, ['category']),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          Text(
+                                            '${rowDouble(row, ['qty_base', 'qty', 'stock'])} ${rowStr(row, ['base_unit'])}',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              color:
+                                                  rowDouble(row, [
+                                                        'min_stock',
+                                                        'minStock',
+                                                      ]) >
+                                                      0 &&
+                                                      rowDouble(row, [
+                                                        'qty_base',
+                                                        'qty',
+                                                        'stock',
+                                                      ]) <=
+                                                          rowDouble(row, [
+                                                            'min_stock',
+                                                            'minStock',
+                                                          ])
+                                                  ? AppColors.danger
+                                                  : null,
+                                            ),
+                                          ),
+                                          Text(
+                                            rowDouble(row, [
+                                              'min_stock',
+                                              'minStock',
+                                            ]).toString(),
+                                          ),
+                                        ],
+                                      ),
+                                  ],
+                                ),
                               ),
+                            ),
+                          if (_loadingMore)
+                            const Padding(
+                              padding: EdgeInsets.all(AppSpacing.page),
+                              child: Center(
+                                child: CircularProgressIndicator(),
+                              ),
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              AppSpacing.page,
+                              AppSpacing.section,
+                              AppSpacing.page,
+                              AppSpacing.page,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const AppSectionHeader(
+                                  title: 'دفعات قاربت على الانتهاء',
+                                ),
+                                const SizedBox(height: AppSpacing.gap),
+                                if (_expiring.isEmpty)
+                                  const EmptyState(
+                                    message: 'لا توجد بيانات بعد',
+                                    icon: Icons.event_outlined,
+                                  )
+                                else
+                                  SizedBox(
+                                    height: 180,
+                                    child: ListView(
+                                      children: _expiring
+                                          .map(
+                                            (row) => ListTile(
+                                              leading: const Icon(
+                                                Icons.event_outlined,
+                                                color: AppColors.gold,
+                                              ),
+                                              title: Text(
+                                                rowStr(
+                                                  row,
+                                                  ['item_name', 'name'],
+                                                ),
+                                              ),
+                                              subtitle: Text(
+                                                'الكمية: ${rowDouble(row, ['qty_base', 'qty'])}',
+                                              ),
+                                              trailing: Text(
+                                                rowStr(
+                                                  row,
+                                                  ['expiry_date', 'expiry'],
+                                                ),
+                                              ),
+                                            ),
+                                          )
+                                          .toList(),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                         ],

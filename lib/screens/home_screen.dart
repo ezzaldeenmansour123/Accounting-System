@@ -1,13 +1,18 @@
 import 'package:flutter/material.dart';
 
 import '../core/accounting_service.dart';
+import '../core/repositories.dart';
+import '../core/theme.dart';
 import '../widgets/data_helpers.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/money_text.dart';
 
 /// Home dashboard: today's sales and collections, cash balance,
-/// low-stock items and batches close to expiry. Every number comes from
-/// the service; when there is nothing yet the empty state says so.
+/// reorder alerts, low-stock items and batches close to expiry.
+/// Every number comes from the repositories layer (thin wrappers over
+/// the service — proof the layer works; other screens still call the
+/// service directly, full migration is follow-up work).
+/// When there is nothing yet the empty state says so.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.service});
 
@@ -18,11 +23,16 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  late final ItemsRepository _itemsRepo;
+  late final CashRepository _cashRepo;
+  late final SettingsRepository _settingsRepo;
+
   bool _loading = true;
   String? _error;
   Map<String, int> _today = {};
   int _cashMinor = 0;
   String _baseCurrency = 'SAR';
+  List<Map<String, Object?>> _reorder = [];
   List<Map<String, Object?>> _lowStock = [];
   List<Map<String, Object?>> _expiring = [];
   int _dueChequesCount = 0;
@@ -31,6 +41,9 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _itemsRepo = ItemsRepository(widget.service);
+    _cashRepo = CashRepository(widget.service);
+    _settingsRepo = SettingsRepository(widget.service);
     _load();
   }
 
@@ -40,10 +53,14 @@ class _HomeScreenState extends State<HomeScreen> {
       _error = null;
     });
     try {
-      final today = await widget.service.todayTotals();
-      final cash = await widget.service.cashBalanceMinor();
-      final base = await widget.service.getBaseCurrency();
-      final lowStock = await widget.service.lowStockItems();
+      final today = await _cashRepo.todayTotals();
+      final cash = await _cashRepo.cashBalanceMinor();
+      final base = await _settingsRepo.getBaseCurrency();
+      final reorder = await _itemsRepo.reorderAlerts();
+      final lowStock = await _itemsRepo.lowStockItems();
+      // لا يوجد غلاف لهذه الطرق الثلاث في طبقة المستودعات بعد
+      // (ItemsRepository بلا expiringBatches، ولا مستودع للشيكات
+      // والتحصيل)، فتُستدعى الخدمة مباشرة هنا — انظر التقرير.
       final expiring = await widget.service.expiringBatches();
       int dueCheques = 0;
       int dueCollections = 0;
@@ -66,6 +83,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _today = today;
         _cashMinor = cash;
         _baseCurrency = base.toString();
+        _reorder = reorder;
         _lowStock = lowStock;
         _expiring = expiring;
         _dueChequesCount = dueCheques;
@@ -95,7 +113,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),
@@ -106,11 +124,11 @@ class _HomeScreenState extends State<HomeScreen> {
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(AppSpacing.page),
                     children: [
                       Wrap(
-                        spacing: 12,
-                        runSpacing: 12,
+                        spacing: AppSpacing.card,
+                        runSpacing: AppSpacing.card,
                         children: [
                           _SummaryCard(
                             title: 'مبيعات اليوم',
@@ -142,12 +160,43 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 24),
-                      Text(
-                        'أصناف شارفت على النفاد (${_lowStock.length})',
-                        style: Theme.of(context).textTheme.titleMedium,
+                      const SizedBox(height: AppSpacing.section),
+                      AppSectionHeader(
+                        title:
+                            'تنبيهات إعادة الطلب (${_reorder.length})',
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: AppSpacing.gap),
+                      if (_reorder.isEmpty)
+                        const EmptyState(
+                          message: 'لا توجد أصناف بلغت حد إعادة الطلب',
+                          icon: Icons.shopping_cart_outlined,
+                        )
+                      else
+                        ..._reorder.take(5).map(
+                              (row) => ListTile(
+                                leading: const Icon(
+                                  Icons.reorder_outlined,
+                                  color: AppColors.danger,
+                                ),
+                                title: Text(rowStr(row, ['name'])),
+                                subtitle: Text(
+                                  'حد إعادة الطلب: ${rowDouble(row, ['reorder_point'])}',
+                                ),
+                                trailing: Text(
+                                  rowDouble(row, [
+                                    'total_qty',
+                                    'qty_base',
+                                    'qty',
+                                  ]).toString(),
+                                ),
+                              ),
+                            ),
+                      const SizedBox(height: AppSpacing.section),
+                      AppSectionHeader(
+                        title:
+                            'أصناف شارفت على النفاد (${_lowStock.length})',
+                      ),
+                      const SizedBox(height: AppSpacing.gap),
                       if (_lowStock.isEmpty)
                         const EmptyState(
                           message: 'لا توجد بيانات بعد',
@@ -158,7 +207,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               (row) => ListTile(
                                 leading: const Icon(
                                   Icons.warning_amber_outlined,
-                                  color: Colors.red,
+                                  color: AppColors.danger,
                                 ),
                                 title: Text(
                                   rowStr(row, ['name', 'item_name']),
@@ -176,12 +225,12 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                               ),
                             ),
-                      const SizedBox(height: 24),
-                      Text(
-                        'دفعات قاربت على الانتهاء (${_expiring.length})',
-                        style: Theme.of(context).textTheme.titleMedium,
+                      const SizedBox(height: AppSpacing.section),
+                      AppSectionHeader(
+                        title:
+                            'دفعات قاربت على الانتهاء (${_expiring.length})',
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: AppSpacing.gap),
                       if (_expiring.isEmpty)
                         const EmptyState(
                           message: 'لا توجد بيانات بعد',
@@ -192,7 +241,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               (row) => ListTile(
                                 leading: const Icon(
                                   Icons.event_outlined,
-                                  color: Colors.orange,
+                                  color: AppColors.gold,
                                 ),
                                 title: Text(
                                   rowStr(row, ['item_name', 'name']),
@@ -229,18 +278,18 @@ class _CountCard extends StatelessWidget {
       width: 220,
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(AppSpacing.page),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Icon(icon, color: Theme.of(context).colorScheme.primary),
-              const SizedBox(height: 8),
+              const SizedBox(height: AppSpacing.gap),
               Text(title, style: Theme.of(context).textTheme.titleSmall),
               const SizedBox(height: 4),
               Text(
                 count.toString(),
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      color: count > 0 ? Colors.orange : null,
+                      color: count > 0 ? AppColors.gold : null,
                     ),
               ),
             ],
@@ -270,12 +319,12 @@ class _SummaryCard extends StatelessWidget {
       width: 220,
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(AppSpacing.page),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Icon(icon, color: Theme.of(context).colorScheme.primary),
-              const SizedBox(height: 8),
+              const SizedBox(height: AppSpacing.gap),
               Text(title, style: Theme.of(context).textTheme.titleSmall),
               const SizedBox(height: 4),
               MoneyText(

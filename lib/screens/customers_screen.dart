@@ -9,6 +9,8 @@ import '../widgets/data_helpers.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/money_text.dart';
 import '../widgets/search_picker.dart';
+import '../widgets/sortable_table.dart';
+import '../core/theme.dart';
 
 /// Customers: list with balances, add form, detail with statement
 /// and a payment recording form.
@@ -33,6 +35,62 @@ class _CustomersScreenState extends State<CustomersScreen> {
   Timer? _searchDebounce;
   String _query = '';
   bool _hasMore = true;
+  String? _sortKey;
+  bool _sortAscending = true;
+
+  /// فرز محلي على الصفوف المحمّلة فقط (انظر تعليق SortableTable).
+  List<Map<String, Object?>> get _sortedCustomers {
+    if (_sortKey == null) {
+      return _customers;
+    }
+    final sorted = [..._customers];
+    int compare(Map<String, Object?> a, Map<String, Object?> b) {
+      switch (_sortKey) {
+        case 'name':
+          return rowStr(a, ['name']).compareTo(rowStr(b, ['name']));
+        case 'phone':
+          return rowStr(a, ['phone']).compareTo(rowStr(b, ['phone']));
+        case 'balance':
+          return rowInt(a, ['balance_minor', 'balance']).compareTo(
+            rowInt(b, ['balance_minor', 'balance']),
+          );
+        default:
+          return 0;
+      }
+    }
+    sorted.sort((a, b) => _sortAscending ? compare(a, b) : compare(b, a));
+    return sorted;
+  }
+
+  void _onSort(String sortKey, bool ascending) {
+    setState(() {
+      _sortKey = sortKey;
+      _sortAscending = ascending;
+    });
+  }
+
+  List<SortableRow> _tableRows(BuildContext context) {
+    return _sortedCustomers.map((row) {
+      final balance = rowInt(row, ['balance_minor', 'balance']);
+      return SortableRow(
+        onTap: () => _openDetail(row),
+        cells: [
+          Text(rowStr(row, ['name']), overflow: TextOverflow.ellipsis),
+          Text(rowStr(row, ['phone'], 'بدون هاتف'), overflow: TextOverflow.ellipsis),
+          MoneyText(
+            minor: balance,
+            currency: _baseCurrency,
+            style: TextStyle(
+              color: balance > 0
+                  ? AppColors.danger
+                  : Theme.of(context).colorScheme.primary,
+            ),
+          ),
+        ],
+      );
+    }).toList();
+  }
+
   String _baseCurrency = 'SAR';
 
   @override
@@ -161,7 +219,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           ? 'أدخل الاسم'
                           : null,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 TextFormField(
                   controller: phoneController,
                   keyboardType: TextInputType.phone,
@@ -170,7 +228,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     border: OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 TextFormField(
                   controller: addressController,
                   decoration: const InputDecoration(
@@ -178,7 +236,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     border: OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 AmountField(
                   label: 'حد الائتمان',
                   onMinorChanged: (value) => creditLimitMinor = value,
@@ -258,7 +316,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),
@@ -273,7 +331,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       child: Column(
                         children: [
                           Padding(
-                            padding: const EdgeInsets.all(12),
+                            padding: const EdgeInsets.all(AppSpacing.card),
                             child: TextField(
                               controller: _searchController,
                               decoration: const InputDecoration(
@@ -285,47 +343,41 @@ class _CustomersScreenState extends State<CustomersScreen> {
                             ),
                           ),
                           Expanded(
-                            child: ListView.builder(
-                              controller: _scrollController,
-                              itemCount: _customers.length +
-                                  (_loadingMore ? 1 : 0),
-                              itemBuilder: (context, index) {
-                                if (index >= _customers.length) {
-                                  return const Padding(
-                                    padding: EdgeInsets.all(16),
-                                    child: Center(
-                                      child: CircularProgressIndicator(),
-                                    ),
-                                  );
-                                }
-                                final customer = _customers[index];
-                                final balance = rowInt(customer, [
-                                  'balance_minor',
-                                  'balance',
-                                ]);
-                                return ListTile(
-                                  leading:
-                                      const Icon(Icons.person_outlined),
-                                  title: Text(rowStr(customer, ['name'])),
-                                  subtitle: Text(
-                                    rowStr(customer, ['phone'], 'بدون هاتف'),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.card,
+                              ),
+                              child: SortableTable(
+                                scrollController: _scrollController,
+                                sortKey: _sortKey,
+                                sortAscending: _sortAscending,
+                                onSort: _onSort,
+                                columns: const [
+                                  SortableColumn(
+                                    label: 'الاسم',
+                                    sortKey: 'name',
                                   ),
-                                  trailing: MoneyText(
-                                    minor: balance,
-                                    currency: _baseCurrency,
-                                    style: TextStyle(
-                                      color: balance > 0
-                                          ? Colors.red
-                                          : Theme.of(context)
-                                              .colorScheme
-                                              .primary,
-                                    ),
+                                  SortableColumn(
+                                    label: 'الهاتف',
+                                    sortKey: 'phone',
                                   ),
-                                  onTap: () => _openDetail(customer),
-                                );
-                              },
+                                  SortableColumn(
+                                    label: 'الرصيد',
+                                    sortKey: 'balance',
+                                    numeric: true,
+                                  ),
+                                ],
+                                rows: _tableRows(context),
+                              ),
                             ),
                           ),
+                          if (_loadingMore)
+                            const Padding(
+                              padding: EdgeInsets.all(AppSpacing.page),
+                              child: Center(
+                                child: CircularProgressIndicator(),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -424,7 +476,7 @@ class _CustomerDetailPageState extends State<_CustomerDetailPage> {
                     return null;
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 DropdownButtonFormField<String>(
                   initialValue: currency,
                   decoration: const InputDecoration(
@@ -452,7 +504,7 @@ class _CustomerDetailPageState extends State<_CustomerDetailPage> {
                     });
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 DropdownButtonFormField<String>(
                   initialValue: method,
                   decoration: const InputDecoration(
@@ -472,7 +524,7 @@ class _CustomerDetailPageState extends State<_CustomerDetailPage> {
                     }
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 InkWell(
                   onTap: () async {
                     final picked = await SearchPicker.show(
@@ -580,11 +632,11 @@ class _CustomerDetailPageState extends State<_CustomerDetailPage> {
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(AppSpacing.page),
                     children: [
                       Card(
                         child: Padding(
-                          padding: const EdgeInsets.all(16),
+                          padding: const EdgeInsets.all(AppSpacing.page),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -597,7 +649,7 @@ class _CustomerDetailPageState extends State<_CustomerDetailPage> {
                               Text(
                                 'حد الائتمان: ${rowInt(widget.customer, ['credit_limit_minor', 'credit_limit'])}',
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: AppSpacing.gap),
                               Row(
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
@@ -621,12 +673,12 @@ class _CustomerDetailPageState extends State<_CustomerDetailPage> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: AppSpacing.section),
                       Text(
                         'كشف الحساب',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: AppSpacing.gap),
                       if (_statement.isEmpty)
                         const EmptyState(message: 'لا توجد بيانات بعد')
                       else

@@ -8,6 +8,7 @@ import '../widgets/data_helpers.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/money_text.dart';
 import '../widgets/search_picker.dart';
+import '../core/theme.dart';
 
 /// Cash and bank accounts: list with balances, add account,
 /// transfer between accounts, expense recording, and per-account
@@ -114,7 +115,7 @@ class _CashScreenState extends State<CashScreen> {
                           ? 'أدخل الاسم'
                           : null,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 DropdownButtonFormField<String>(
                   initialValue: type,
                   decoration: const InputDecoration(
@@ -137,7 +138,7 @@ class _CashScreenState extends State<CashScreen> {
                     }
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 DropdownButtonFormField<String>(
                   initialValue: currency,
                   decoration: const InputDecoration(
@@ -155,7 +156,7 @@ class _CashScreenState extends State<CashScreen> {
                     }
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 AmountField(
                   label: 'الرصيد الافتتاحي',
                   onMinorChanged: (value) => openingMinor = value,
@@ -243,7 +244,7 @@ class _CashScreenState extends State<CashScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 InkWell(
                   onTap: () async {
                     final picked = await _pickAccount(title: 'إلى الحساب');
@@ -263,12 +264,12 @@ class _CashScreenState extends State<CashScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 AmountField(
                   label: 'المبلغ',
                   onMinorChanged: (value) => amountMinor = value,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 DropdownButtonFormField<String>(
                   initialValue: currency,
                   decoration: const InputDecoration(
@@ -295,7 +296,7 @@ class _CashScreenState extends State<CashScreen> {
                     });
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 TextField(
                   controller: notesController,
                   decoration: const InputDecoration(
@@ -401,12 +402,12 @@ class _CashScreenState extends State<CashScreen> {
                             ? 'أدخل الفئة'
                             : null,
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.card),
                   AmountField(
                     label: 'المبلغ',
                     onMinorChanged: (value) => amountMinor = value,
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.card),
                   DropdownButtonFormField<String>(
                     initialValue: currency,
                     decoration: const InputDecoration(
@@ -433,7 +434,7 @@ class _CashScreenState extends State<CashScreen> {
                       });
                     },
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.card),
                   InkWell(
                     onTap: () async {
                       final picked = await _pickAccount(
@@ -460,7 +461,7 @@ class _CashScreenState extends State<CashScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.card),
                   TextField(
                     controller: notesController,
                     decoration: const InputDecoration(
@@ -555,7 +556,7 @@ class _CashScreenState extends State<CashScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),
@@ -568,7 +569,7 @@ class _CashScreenState extends State<CashScreen> {
                   : RefreshIndicator(
                       onRefresh: _load,
                       child: ListView(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.all(AppSpacing.page),
                         children: [
                           Row(
                             children: [
@@ -581,7 +582,7 @@ class _CashScreenState extends State<CashScreen> {
                                   ),
                                 ),
                               if (_canTransfer && _canManage)
-                                const SizedBox(width: 8),
+                                const SizedBox(width: AppSpacing.gap),
                               if (_canManage)
                                 Expanded(
                                   child: OutlinedButton.icon(
@@ -592,7 +593,7 @@ class _CashScreenState extends State<CashScreen> {
                                 ),
                             ],
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: AppSpacing.card),
                           ..._accounts.map((account) {
                             final balance = rowInt(account, [
                               'balance_base_minor',
@@ -755,7 +756,7 @@ class _CashStatementPageState extends State<_CashStatementPage> {
                         itemBuilder: (context, index) {
                           if (index >= _rows.length) {
                             return const Padding(
-                              padding: EdgeInsets.all(16),
+                              padding: EdgeInsets.all(AppSpacing.page),
                               child: Center(
                                 child: CircularProgressIndicator(),
                               ),
@@ -770,7 +771,7 @@ class _CashStatementPageState extends State<_CashStatementPage> {
                               isIn
                                   ? Icons.arrow_downward
                                   : Icons.arrow_upward,
-                              color: isIn ? Colors.green : Colors.red,
+                              color: isIn ? AppColors.success : AppColors.danger,
                             ),
                             title: Text(
                               rowStr(row, [
@@ -793,7 +794,7 @@ class _CashStatementPageState extends State<_CashStatementPage> {
                                 _baseCurrency,
                               ),
                               style: TextStyle(
-                                color: isIn ? Colors.green : Colors.red,
+                                color: isIn ? AppColors.success : AppColors.danger,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),

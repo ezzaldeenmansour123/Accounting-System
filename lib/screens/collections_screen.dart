@@ -7,6 +7,7 @@ import '../widgets/data_helpers.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/money_text.dart';
 import '../widgets/search_picker.dart';
+import '../core/theme.dart';
 
 /// Collections: invoices due today and overdue, per-invoice
 /// collection, and per-customer outstanding + payment history.
@@ -177,7 +178,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
                   initialMinor: amountMinor,
                   onMinorChanged: (value) => amountMinor = value,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 DropdownButtonFormField<String>(
                   initialValue: method,
                   decoration: const InputDecoration(
@@ -195,7 +196,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
                     }
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 DropdownButtonFormField<String>(
                   initialValue: currency,
                   decoration: const InputDecoration(
@@ -222,7 +223,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
                     });
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 InkWell(
                   onTap: () async {
                     final picked = await SearchPicker.show(
@@ -345,7 +346,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       child: ListTile(
         leading: Icon(
           Icons.payments_outlined,
-          color: overdue ? Colors.red : Colors.orange,
+          color: overdue ? AppColors.danger : AppColors.gold,
         ),
         title: Text(rowStr(row, ['party_name'], 'عميل')),
         subtitle: Text(
@@ -396,7 +397,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),
@@ -407,7 +408,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(AppSpacing.page),
                     children: [
                       _sectionTitle('مستحق اليوم', _dueToday.length),
                       if (_dueToday.isEmpty)
@@ -425,7 +426,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
                         )
                       else
                         ..._overdue.map(_buildRow),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: AppSpacing.page),
                       Row(
                         children: [
                           Text(
@@ -440,13 +441,13 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: AppSpacing.gap),
                       if (_searchedCustomer != null) ...[
                         Text(
                           'العميل: ${rowStr(_searchedCustomer!, ['name'])}',
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: AppSpacing.gap),
                         if (_customerLoading)
                           const Center(child: CircularProgressIndicator())
                         else ...[
@@ -461,7 +462,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
                             )
                           else
                             ..._customerOutstanding.map(_buildRow),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: AppSpacing.card),
                           Text(
                             'سجل الدفعات (${_customerPayments.length})',
                             style: Theme.of(context).textTheme.titleSmall,

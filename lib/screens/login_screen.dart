@@ -5,6 +5,7 @@ import '../core/accounting_service.dart';
 import '../core/permissions.dart';
 import '../widgets/data_helpers.dart';
 import '../widgets/search_picker.dart';
+import '../core/theme.dart';
 
 /// Login gate.
 ///
@@ -183,7 +184,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),
@@ -202,20 +203,20 @@ class _LoginScreenState extends State<LoginScreen> {
                       },
                     )
                   : SingleChildScrollView(
-                      padding: const EdgeInsets.all(24),
+                      padding: const EdgeInsets.all(AppSpacing.section),
                       child: Column(
                         children: [
                           const Icon(
                             Icons.account_circle_outlined,
                             size: 72,
-                            color: Colors.teal,
+                            color: AppColors.primary,
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: AppSpacing.page),
                           Text(
                             'تسجيل الدخول',
                             style: Theme.of(context).textTheme.titleLarge,
                           ),
-                          const SizedBox(height: 24),
+                          const SizedBox(height: AppSpacing.section),
                           InkWell(
                             onTap: _pickUser,
                             borderRadius: BorderRadius.circular(4),
@@ -232,22 +233,22 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 24),
+                          const SizedBox(height: AppSpacing.section),
                           _PinDots(pinLength: _pin.length),
                           if (_pinError != null) ...[
-                            const SizedBox(height: 12),
+                            const SizedBox(height: AppSpacing.card),
                             Text(
                               _pinError!,
-                              style: const TextStyle(color: Colors.red),
+                              style: const TextStyle(color: AppColors.danger),
                             ),
                           ],
-                          const SizedBox(height: 24),
+                          const SizedBox(height: AppSpacing.section),
                           _PinKeypad(
                             onDigit: _onDigit,
                             onBackspace: _onBackspace,
                             enabled: !_verifying,
                           ),
-                          const SizedBox(height: 24),
+                          const SizedBox(height: AppSpacing.section),
                           SizedBox(
                             width: double.infinity,
                             child: FilledButton(
@@ -334,42 +335,42 @@ class _PinKeypad extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             key('1', onTap: () => onDigit('1')),
-            const SizedBox(width: 12),
+            const SizedBox(width: AppSpacing.card),
             key('2', onTap: () => onDigit('2')),
-            const SizedBox(width: 12),
+            const SizedBox(width: AppSpacing.card),
             key('3', onTap: () => onDigit('3')),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: AppSpacing.card),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             key('4', onTap: () => onDigit('4')),
-            const SizedBox(width: 12),
+            const SizedBox(width: AppSpacing.card),
             key('5', onTap: () => onDigit('5')),
-            const SizedBox(width: 12),
+            const SizedBox(width: AppSpacing.card),
             key('6', onTap: () => onDigit('6')),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: AppSpacing.card),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             key('7', onTap: () => onDigit('7')),
-            const SizedBox(width: 12),
+            const SizedBox(width: AppSpacing.card),
             key('8', onTap: () => onDigit('8')),
-            const SizedBox(width: 12),
+            const SizedBox(width: AppSpacing.card),
             key('9', onTap: () => onDigit('9')),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: AppSpacing.card),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             const SizedBox(width: 72),
-            const SizedBox(width: 12),
+            const SizedBox(width: AppSpacing.card),
             key('0', onTap: () => onDigit('0')),
-            const SizedBox(width: 12),
+            const SizedBox(width: AppSpacing.card),
             key(
               '',
               icon: Icons.backspace_outlined,
@@ -474,7 +475,7 @@ class _FirstRunSetupState extends State<_FirstRunSetup> {
         ? 'المدير'
         : rowStr(widget.adminUser!, ['name']);
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(AppSpacing.section),
       child: Form(
         key: _formKey,
         child: Column(
@@ -482,19 +483,19 @@ class _FirstRunSetupState extends State<_FirstRunSetup> {
             const Icon(
               Icons.lock_outlined,
               size: 72,
-              color: Colors.teal,
+              color: AppColors.primary,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: AppSpacing.page),
             Text(
               'الإعداد الأول',
               style: Theme.of(context).textTheme.titleLarge,
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: AppSpacing.gap),
             Text(
               'عيّن رقماً سرياً لحساب المدير ($adminName) — من 4 إلى 6 أرقام، وسيُطلب عند كل دخول.',
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: AppSpacing.section),
             TextFormField(
               controller: _pinController,
               obscureText: true,
@@ -508,7 +509,7 @@ class _FirstRunSetupState extends State<_FirstRunSetup> {
               ),
               validator: _pinValidator,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.card),
             TextFormField(
               controller: _confirmController,
               obscureText: true,
@@ -523,10 +524,10 @@ class _FirstRunSetupState extends State<_FirstRunSetup> {
               validator: _pinValidator,
             ),
             if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(_error!, style: const TextStyle(color: Colors.red)),
+              const SizedBox(height: AppSpacing.card),
+              Text(_error!, style: const TextStyle(color: AppColors.danger)),
             ],
-            const SizedBox(height: 24),
+            const SizedBox(height: AppSpacing.section),
             SizedBox(
               width: double.infinity,
               child: FilledButton(

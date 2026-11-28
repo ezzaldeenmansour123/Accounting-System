@@ -9,6 +9,7 @@ import '../core/backup.dart';
 import '../core/database.dart';
 import '../core/permissions.dart';
 import 'users_screen.dart';
+import '../core/theme.dart';
 
 /// Settings: company name, base currency, exchange rates,
 /// backup export / import, and the About section.
@@ -40,6 +41,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _baseCurrency = 'SAR';
   final _yerRateController = TextEditingController();
   final _usdRateController = TextEditingController();
+  final _taxRateController = TextEditingController();
+  final _openingCapitalController = TextEditingController();
+  int _decimalPlaces = 2;
   bool _busy = false;
 
   @override
@@ -53,6 +57,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _companyController.dispose();
     _yerRateController.dispose();
     _usdRateController.dispose();
+    _taxRateController.dispose();
+    _openingCapitalController.dispose();
     super.dispose();
   }
 
@@ -66,6 +72,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final base = await widget.service.getBaseCurrency();
       final yer = await widget.service.getExchangeRate('YER');
       final usd = await widget.service.getExchangeRate('USD');
+      final taxRate = await widget.service.getTaxRate();
+      final decimals = await widget.service.getDecimalPlaces();
+      final openingCapital =
+          await widget.service.getOpeningCapitalMinor();
       if (!mounted) {
         return;
       }
@@ -74,6 +84,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _baseCurrency = base.toString();
         _yerRateController.text = _formatRate(yer);
         _usdRateController.text = _formatRate(usd);
+        _taxRateController.text = taxRate.toString();
+        _decimalPlaces = decimals;
+        _openingCapitalController.text = openingCapital.toString();
         _loading = false;
       });
     } catch (e) {
@@ -155,6 +168,80 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('تم حفظ سعر الصرف')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
+  Future<void> _saveTaxRate() async {
+    final rate = double.tryParse(_taxRateController.text.trim());
+    if (rate == null || rate < 0 || rate > 100) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('أدخل نسبة ضريبة بين 0 و 100')),
+      );
+      return;
+    }
+    try {
+      await widget.service.setTaxRate(rate);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تم حفظ نسبة الضريبة')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
+  Future<void> _onDecimalPlacesChanged(int? value) async {
+    if (value == null) {
+      return;
+    }
+    try {
+      await widget.service.setDecimalPlaces(value);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _decimalPlaces = value;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم حفظ عدد المنازل العشرية')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
+  Future<void> _saveOpeningCapital() async {
+    final value = int.tryParse(_openingCapitalController.text.trim());
+    if (value == null || value < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('أدخل رأس المال الافتتاحي بالوحدات الصغرى (عدد صحيح)'),
+        ),
+      );
+      return;
+    }
+    try {
+      await widget.service.setOpeningCapitalMinor(value);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تم حفظ رأس المال الافتتاحي')),
         );
       }
     } catch (e) {
@@ -284,7 +371,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),
@@ -293,13 +380,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 )
               : ListView(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(AppSpacing.page),
                   children: [
                     Text(
                       'بيانات الشركة',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: AppSpacing.card),
                     Row(
                       children: [
                         Expanded(
@@ -311,19 +398,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: AppSpacing.gap),
                         FilledButton(
                           onPressed: _saveCompanyName,
                           child: const Text('حفظ'),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: AppSpacing.section),
                     Text(
                       'العملة',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: AppSpacing.card),
                     DropdownButtonFormField<String>(
                       initialValue: _baseCurrency,
                       decoration: const InputDecoration(
@@ -346,11 +433,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ],
                       onChanged: _onBaseCurrencyChanged,
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: AppSpacing.card),
                     const Text(
                       'أسعار الصرف الافتراضية أولية — تحقق منها قبل الاعتماد عليها في الفواتير.',
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: AppSpacing.card),
                     Row(
                       children: [
                         Expanded(
@@ -366,7 +453,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: AppSpacing.gap),
                         FilledButton(
                           onPressed: () => _saveRate(
                             'YER',
@@ -376,7 +463,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: AppSpacing.card),
                     Row(
                       children: [
                         Expanded(
@@ -392,7 +479,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: AppSpacing.gap),
                         FilledButton(
                           onPressed: () => _saveRate(
                             'USD',
@@ -402,12 +489,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: AppSpacing.section),
+                    Text(
+                      'الضريبة والعرض',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: AppSpacing.card),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _taxRateController,
+                            keyboardType:
+                                const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: const InputDecoration(
+                              labelText: 'نسبة الضريبة % (0–100)',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.gap),
+                        FilledButton(
+                          onPressed: _saveTaxRate,
+                          child: const Text('حفظ'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.card),
+                    DropdownButtonFormField<int>(
+                      initialValue: _decimalPlaces,
+                      decoration: const InputDecoration(
+                        labelText: 'عدد المنازل العشرية في العرض',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 0, child: Text('0')),
+                        DropdownMenuItem(value: 1, child: Text('1')),
+                        DropdownMenuItem(value: 2, child: Text('2')),
+                        DropdownMenuItem(value: 3, child: Text('3')),
+                        DropdownMenuItem(value: 4, child: Text('4')),
+                      ],
+                      onChanged: _onDecimalPlacesChanged,
+                    ),
+                    const SizedBox(height: AppSpacing.section),
+                    Text(
+                      'رأس المال',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: AppSpacing.card),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _openingCapitalController,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText:
+                                  'رأس المال الافتتاحي (بالوحدات الصغرى)',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.gap),
+                        FilledButton(
+                          onPressed: _saveOpeningCapital,
+                          child: const Text('حفظ'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.section),
                     Text(
                       'النسخ الاحتياطي',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: AppSpacing.card),
                     Row(
                       children: [
                         Expanded(
@@ -417,7 +574,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             label: const Text('تصدير نسخة احتياطية'),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: AppSpacing.gap),
                         Expanded(
                           child: OutlinedButton.icon(
                             onPressed: _busy ? null : _importBackup,
@@ -427,13 +584,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: AppSpacing.section),
                     if (appSession.can('users.manage')) ...[
                       Text(
                         'المستخدمون والصلاحيات',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       ListTile(
                         leading: const Icon(Icons.manage_accounts_outlined),
                         title: const Text('المستخدمون والصلاحيات'),
@@ -449,18 +606,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           );
                         },
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: AppSpacing.section),
                     ],
                     Text(
                       'حول التطبيق',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: AppSpacing.gap),
                     const Text(
-                      'النظام المحاسبي — المرحلة 1: الأصناف والوحدات والدفعات، العملاء والموردون، فواتير البيع والشراء والمرتجعات، الدفعات، التحويلات بين المستودعات، عرض المخزون، النسخ الاحتياطي، والإعدادات. يعمل دون إنترنت.',
+                      'النظام المحاسبي — المرحلة 1: الأصناف والوحدات والدفعات، العملاء والموردون، فواتير البيع والشراء والمرتجعات، الدفعات، التحويلات بين المستودعات، عرض المخزون، النسخ الاحتياطي، والإعدادات. المرحلة 2: الصندوق والبنوك والشيكات والتحصيل وأعمار الديون والمستخدمون والصلاحيات. المرحلة 3: إعادة التصميم والتقارير المالية والضريبة والتصدير. يعمل دون إنترنت.',
                     ),
-                    const SizedBox(height: 8),
-                    const Text('المرحلتان 2 و3 لاحقاً'),
+                    const SizedBox(height: AppSpacing.card),
+                    const Text(
+                      'برمجة عز الدين منصور',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: AppSpacing.gap),
+                    const SelectableText('الاسم: عز الدين منصور'),
+                    const SelectableText(
+                      'البريد: Ezzaldeenmansour22@gmail.com',
+                    ),
+                    const SelectableText('الهاتف: 770642229'),
+                    const SelectableText(
+                      'GitHub: github.com/ezzaldeenmansour123',
+                    ),
                   ],
                 ),
     );

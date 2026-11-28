@@ -5,6 +5,7 @@ import '../widgets/amount_field.dart';
 import '../widgets/data_helpers.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/search_picker.dart';
+import '../core/theme.dart';
 
 /// Inter-warehouse transfers: list + creation form.
 /// The UI refuses a transfer whose source and destination are the same.
@@ -161,7 +162,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                     }
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 DropdownButtonFormField<int>(
                   initialValue: toId,
                   decoration: const InputDecoration(
@@ -180,7 +181,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                     }
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 InkWell(
                   onTap: () async {
                     final picked = await SearchPicker.show(
@@ -209,7 +210,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                     child: Text(itemName),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 TextFormField(
                   initialValue: '1',
                   keyboardType: const TextInputType.numberWithOptions(
@@ -223,7 +224,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                     qty = double.tryParse(text.trim()) ?? 0;
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 AmountField(
                   label: 'تكلفة النقل',
                   onMinorChanged: (value) => transportMinor = value,
@@ -305,7 +306,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),
@@ -324,7 +325,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                         itemBuilder: (context, index) {
                           if (index >= _transfers.length) {
                             return const Padding(
-                              padding: EdgeInsets.all(16),
+                              padding: EdgeInsets.all(AppSpacing.page),
                               child: Center(
                                 child: CircularProgressIndicator(),
                               ),

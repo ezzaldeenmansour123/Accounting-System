@@ -9,6 +9,8 @@ import '../widgets/data_helpers.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/money_text.dart';
 import '../widgets/search_picker.dart';
+import '../widgets/sortable_table.dart';
+import '../core/theme.dart';
 
 /// Suppliers: same structure as customers. A payment here reduces
 /// the amount owed to the supplier.
@@ -33,6 +35,62 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
   Timer? _searchDebounce;
   String _query = '';
   bool _hasMore = true;
+  String? _sortKey;
+  bool _sortAscending = true;
+
+  /// فرز محلي على الصفوف المحمّلة فقط (انظر تعليق SortableTable).
+  List<Map<String, Object?>> get _sortedSuppliers {
+    if (_sortKey == null) {
+      return _suppliers;
+    }
+    final sorted = [..._suppliers];
+    int compare(Map<String, Object?> a, Map<String, Object?> b) {
+      switch (_sortKey) {
+        case 'name':
+          return rowStr(a, ['name']).compareTo(rowStr(b, ['name']));
+        case 'phone':
+          return rowStr(a, ['phone']).compareTo(rowStr(b, ['phone']));
+        case 'balance':
+          return rowInt(a, ['balance_minor', 'balance']).compareTo(
+            rowInt(b, ['balance_minor', 'balance']),
+          );
+        default:
+          return 0;
+      }
+    }
+    sorted.sort((a, b) => _sortAscending ? compare(a, b) : compare(b, a));
+    return sorted;
+  }
+
+  void _onSort(String sortKey, bool ascending) {
+    setState(() {
+      _sortKey = sortKey;
+      _sortAscending = ascending;
+    });
+  }
+
+  List<SortableRow> _tableRows(BuildContext context) {
+    return _sortedSuppliers.map((row) {
+      final balance = rowInt(row, ['balance_minor', 'balance']);
+      return SortableRow(
+        onTap: () => _openDetail(row),
+        cells: [
+          Text(rowStr(row, ['name']), overflow: TextOverflow.ellipsis),
+          Text(rowStr(row, ['phone'], 'بدون هاتف'), overflow: TextOverflow.ellipsis),
+          MoneyText(
+            minor: balance,
+            currency: _baseCurrency,
+            style: TextStyle(
+              color: balance > 0
+                  ? AppColors.danger
+                  : Theme.of(context).colorScheme.primary,
+            ),
+          ),
+        ],
+      );
+    }).toList();
+  }
+
   String _baseCurrency = 'SAR';
 
   @override
@@ -160,7 +218,7 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
                           ? 'أدخل الاسم'
                           : null,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 TextFormField(
                   controller: phoneController,
                   keyboardType: TextInputType.phone,
@@ -169,7 +227,7 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
                     border: OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 TextFormField(
                   controller: addressController,
                   decoration: const InputDecoration(
@@ -251,7 +309,7 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),
@@ -266,7 +324,7 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
                       child: Column(
                         children: [
                           Padding(
-                            padding: const EdgeInsets.all(12),
+                            padding: const EdgeInsets.all(AppSpacing.card),
                             child: TextField(
                               controller: _searchController,
                               decoration: const InputDecoration(
@@ -278,52 +336,41 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
                             ),
                           ),
                           Expanded(
-                            child: ListView.builder(
-                              controller: _scrollController,
-                              itemCount: _suppliers.length +
-                                  (_loadingMore ? 1 : 0),
-                              itemBuilder: (context, index) {
-                                if (index >= _suppliers.length) {
-                                  return const Padding(
-                                    padding: EdgeInsets.all(16),
-                                    child: Center(
-                                      child: CircularProgressIndicator(),
-                                    ),
-                                  );
-                                }
-                                final supplier = _suppliers[index];
-                                final balance = rowInt(supplier, [
-                                  'balance_minor',
-                                  'balance',
-                                ]);
-                                return ListTile(
-                                  leading:
-                                      const Icon(Icons.store_outlined),
-                                  title:
-                                      Text(rowStr(supplier, ['name'])),
-                                  subtitle: Text(
-                                    rowStr(
-                                      supplier,
-                                      ['phone'],
-                                      'بدون هاتف',
-                                    ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.card,
+                              ),
+                              child: SortableTable(
+                                scrollController: _scrollController,
+                                sortKey: _sortKey,
+                                sortAscending: _sortAscending,
+                                onSort: _onSort,
+                                columns: const [
+                                  SortableColumn(
+                                    label: 'الاسم',
+                                    sortKey: 'name',
                                   ),
-                                  trailing: MoneyText(
-                                    minor: balance,
-                                    currency: _baseCurrency,
-                                    style: TextStyle(
-                                      color: balance > 0
-                                          ? Colors.red
-                                          : Theme.of(context)
-                                              .colorScheme
-                                              .primary,
-                                    ),
+                                  SortableColumn(
+                                    label: 'الهاتف',
+                                    sortKey: 'phone',
                                   ),
-                                  onTap: () => _openDetail(supplier),
-                                );
-                              },
+                                  SortableColumn(
+                                    label: 'الرصيد',
+                                    sortKey: 'balance',
+                                    numeric: true,
+                                  ),
+                                ],
+                                rows: _tableRows(context),
+                              ),
                             ),
                           ),
+                          if (_loadingMore)
+                            const Padding(
+                              padding: EdgeInsets.all(AppSpacing.page),
+                              child: Center(
+                                child: CircularProgressIndicator(),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -415,7 +462,7 @@ class _SupplierDetailPageState extends State<_SupplierDetailPage> {
                   label: 'المبلغ',
                   onMinorChanged: (value) => amountMinor = value,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 DropdownButtonFormField<String>(
                   initialValue: currency,
                   decoration: const InputDecoration(
@@ -443,7 +490,7 @@ class _SupplierDetailPageState extends State<_SupplierDetailPage> {
                     });
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 DropdownButtonFormField<String>(
                   initialValue: method,
                   decoration: const InputDecoration(
@@ -463,7 +510,7 @@ class _SupplierDetailPageState extends State<_SupplierDetailPage> {
                     }
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 InkWell(
                   onTap: () async {
                     final picked = await SearchPicker.show(
@@ -571,11 +618,11 @@ class _SupplierDetailPageState extends State<_SupplierDetailPage> {
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(AppSpacing.page),
                     children: [
                       Card(
                         child: Padding(
-                          padding: const EdgeInsets.all(16),
+                          padding: const EdgeInsets.all(AppSpacing.page),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -585,7 +632,7 @@ class _SupplierDetailPageState extends State<_SupplierDetailPage> {
                               Text(
                                 'العنوان: ${rowStr(widget.supplier, ['address'], 'بدون عنوان')}',
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: AppSpacing.gap),
                               Row(
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
@@ -609,12 +656,12 @@ class _SupplierDetailPageState extends State<_SupplierDetailPage> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: AppSpacing.section),
                       Text(
                         'كشف الحساب',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: AppSpacing.gap),
                       if (_statement.isEmpty)
                         const EmptyState(message: 'لا توجد بيانات بعد')
                       else

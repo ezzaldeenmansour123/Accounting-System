@@ -7,6 +7,7 @@ import '../widgets/data_helpers.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/money_text.dart';
 import '../widgets/search_picker.dart';
+import '../core/theme.dart';
 
 /// Cheques: received and issued, with due-date alerts and
 /// clear / bounce / return actions by status.
@@ -158,12 +159,12 @@ class _ChequesScreenState extends State<ChequesScreen> {
     }
     final today = _todayIso();
     if (dueDate.compareTo(today) < 0) {
-      return Colors.red;
+      return AppColors.danger;
     }
     final due = DateTime.tryParse(dueDate);
     if (due != null &&
         due.difference(DateTime.now()).inDays <= 7) {
-      return Colors.orange;
+      return AppColors.gold;
     }
     return null;
   }
@@ -231,7 +232,7 @@ class _ChequesScreenState extends State<ChequesScreen> {
                     }
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 InkWell(
                   onTap: () async {
                     final picked = await SearchPicker.show(
@@ -268,12 +269,12 @@ class _ChequesScreenState extends State<ChequesScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 AmountField(
                   label: 'المبلغ',
                   onMinorChanged: (value) => amountMinor = value,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 TextField(
                   controller: chequeNoController,
                   decoration: const InputDecoration(
@@ -281,7 +282,7 @@ class _ChequesScreenState extends State<ChequesScreen> {
                     border: OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 TextField(
                   controller: bankController,
                   decoration: const InputDecoration(
@@ -289,7 +290,7 @@ class _ChequesScreenState extends State<ChequesScreen> {
                     border: OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 DropdownButtonFormField<String>(
                   initialValue: currency,
                   decoration: const InputDecoration(
@@ -316,7 +317,7 @@ class _ChequesScreenState extends State<ChequesScreen> {
                     });
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 Row(
                   children: [
                     Expanded(
@@ -369,7 +370,7 @@ class _ChequesScreenState extends State<ChequesScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 TextField(
                   controller: notesController,
                   decoration: const InputDecoration(
@@ -475,7 +476,7 @@ class _ChequesScreenState extends State<ChequesScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text('سيُسجل الشيك محصلاً ويُقيد مبلغه في الحساب المختار.'),
-              const SizedBox(height: 12),
+              const SizedBox(height: AppSpacing.card),
               InkWell(
                 onTap: () async {
                   final picked = await SearchPicker.show(
@@ -614,7 +615,7 @@ class _ChequesScreenState extends State<ChequesScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),
@@ -631,16 +632,16 @@ class _ChequesScreenState extends State<ChequesScreen> {
                         children: [
                           if (_dueCount > 0)
                             Card(
-                              color: Colors.orange.shade50,
+                              color: AppColors.goldLight,
                               child: Padding(
-                                padding: const EdgeInsets.all(12),
+                                padding: const EdgeInsets.all(AppSpacing.card),
                                 child: Row(
                                   children: [
                                     const Icon(
                                       Icons.warning_amber_outlined,
-                                      color: Colors.orange,
+                                      color: AppColors.gold,
                                     ),
-                                    const SizedBox(width: 8),
+                                    const SizedBox(width: AppSpacing.gap),
                                     Expanded(
                                       child: Text(
                                         'شيكات تستحق خلال 7 أيام (منها متأخرة): $_dueCount',
@@ -650,7 +651,7 @@ class _ChequesScreenState extends State<ChequesScreen> {
                                 ),
                               ),
                             ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: AppSpacing.gap),
                           SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             child: Row(
@@ -673,7 +674,7 @@ class _ChequesScreenState extends State<ChequesScreen> {
                               ],
                             ),
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: AppSpacing.gap),
                           SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             child: Row(
@@ -709,7 +710,7 @@ class _ChequesScreenState extends State<ChequesScreen> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: AppSpacing.gap),
                     Expanded(
                       child: _cheques.isEmpty
                           ? const EmptyState(message: 'لا توجد شيكات بعد')
@@ -722,7 +723,7 @@ class _ChequesScreenState extends State<ChequesScreen> {
                                 itemBuilder: (context, index) {
                                   if (index >= _cheques.length) {
                                     return const Padding(
-                                      padding: EdgeInsets.all(16),
+                                      padding: EdgeInsets.all(AppSpacing.page),
                                       child: Center(
                                         child: CircularProgressIndicator(),
                                       ),

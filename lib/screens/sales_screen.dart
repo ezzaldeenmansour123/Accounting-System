@@ -7,6 +7,7 @@ import '../core/money.dart';
 import '../widgets/invoice_form.dart';
 import '../widgets/return_dialog.dart';
 import '../widgets/money_text.dart';
+import '../core/theme.dart';
 
 /// Sales invoices list + new invoice + return flow.
 ///
@@ -177,7 +178,7 @@ class _SalesScreenState extends State<SalesScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),
@@ -196,7 +197,7 @@ class _SalesScreenState extends State<SalesScreen> {
                         itemBuilder: (context, index) {
                           if (index >= _invoices.length) {
                             return const Padding(
-                              padding: EdgeInsets.all(16),
+                              padding: EdgeInsets.all(AppSpacing.page),
                               child: Center(
                                 child: CircularProgressIndicator(),
                               ),

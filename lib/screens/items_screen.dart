@@ -7,6 +7,8 @@ import '../widgets/amount_field.dart';
 import '../widgets/data_helpers.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/money_text.dart';
+import '../widgets/sortable_table.dart';
+import '../core/theme.dart';
 
 /// Items: list, detail (units, batches, stock per warehouse),
 /// add-item form and add-unit form.
@@ -31,6 +33,49 @@ class _ItemsScreenState extends State<ItemsScreen> {
   Timer? _searchDebounce;
   String _query = '';
   bool _hasMore = true;
+  String? _sortKey;
+  bool _sortAscending = true;
+
+  /// الصفوف المحمّلة مرتبة حسب العمود المختار (فرز محلي على الصفحة
+  /// المحمّلة فقط — انظر تعليق SortableTable).
+  List<Map<String, Object?>> get _sortedItems {
+    if (_sortKey == null) {
+      return _items;
+    }
+    final sorted = [..._items];
+    int compare(Map<String, Object?> a, Map<String, Object?> b) {
+      switch (_sortKey) {
+        case 'name':
+          return rowStr(a, ['name']).compareTo(rowStr(b, ['name']));
+        case 'category':
+          return rowStr(a, ['category'])
+              .compareTo(rowStr(b, ['category']));
+        case 'stock':
+          return rowDouble(a, ['total_qty']).compareTo(
+            rowDouble(b, ['total_qty']),
+          );
+        case 'min_stock':
+          return rowDouble(a, ['min_stock']).compareTo(
+            rowDouble(b, ['min_stock']),
+          );
+        default:
+          return 0;
+      }
+    }
+
+    sorted.sort(
+      (a, b) =>
+          _sortAscending ? compare(a, b) : compare(b, a),
+    );
+    return sorted;
+  }
+
+  void _onSort(String sortKey, bool ascending) {
+    setState(() {
+      _sortKey = sortKey;
+      _sortAscending = ascending;
+    });
+  }
 
   @override
   void initState() {
@@ -134,6 +179,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
     final categoryController = TextEditingController();
     final baseUnitController = TextEditingController();
     final minStockController = TextEditingController(text: '0');
+    final reorderPointController = TextEditingController(text: '0');
     var hasExpiry = false;
     final formKey = GlobalKey<FormState>();
     final saved = await showDialog<bool>(
@@ -158,7 +204,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
                             ? 'أدخل اسم الصنف'
                             : null,
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.card),
                   TextFormField(
                     controller: barcodeController,
                     decoration: const InputDecoration(
@@ -166,7 +212,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
                       border: OutlineInputBorder(),
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.card),
                   TextFormField(
                     controller: categoryController,
                     decoration: const InputDecoration(
@@ -178,7 +224,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
                             ? 'أدخل الفئة'
                             : null,
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.card),
                   TextFormField(
                     controller: baseUnitController,
                     decoration: const InputDecoration(
@@ -190,7 +236,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
                             ? 'أدخل وحدة الأساس'
                             : null,
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.card),
                   TextFormField(
                     controller: minStockController,
                     keyboardType: const TextInputType.numberWithOptions(
@@ -198,6 +244,17 @@ class _ItemsScreenState extends State<ItemsScreen> {
                     ),
                     decoration: const InputDecoration(
                       labelText: 'حد المخزون الأدنى',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.card),
+                  TextFormField(
+                    controller: reorderPointController,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'حد إعادة الطلب (التنبيه عند بلوغه)',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -234,11 +291,14 @@ class _ItemsScreenState extends State<ItemsScreen> {
     final baseUnit = baseUnitController.text.trim();
     final minStock =
         double.tryParse(minStockController.text.trim()) ?? 0;
+    final reorderPoint =
+        double.tryParse(reorderPointController.text.trim()) ?? 0;
     nameController.dispose();
     barcodeController.dispose();
     categoryController.dispose();
     baseUnitController.dispose();
     minStockController.dispose();
+    reorderPointController.dispose();
     if (saved != true) {
       return;
     }
@@ -249,6 +309,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
         category: category,
         baseUnit: baseUnit,
         minStock: minStock,
+        reorderPoint: reorderPoint,
         hasExpiry: hasExpiry,
       );
       if (!mounted) {
@@ -272,6 +333,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
         'category': category,
         'base_unit': baseUnit,
         'min_stock': minStock,
+        'reorder_point': reorderPoint,
         'has_expiry': hasExpiry ? 1 : 0,
       });
     } catch (e) {
@@ -310,7 +372,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(_error!),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: AppSpacing.card),
                       FilledButton(
                         onPressed: _load,
                         child: const Text('إعادة المحاولة'),
@@ -325,7 +387,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
                       child: Column(
                         children: [
                           Padding(
-                            padding: const EdgeInsets.all(12),
+                            padding: const EdgeInsets.all(AppSpacing.card),
                             child: TextField(
                               controller: _searchController,
                               decoration: const InputDecoration(
@@ -337,57 +399,91 @@ class _ItemsScreenState extends State<ItemsScreen> {
                             ),
                           ),
                           Expanded(
-                            child: ListView.builder(
-                              controller: _scrollController,
-                              itemCount: _items.length +
-                                  (_loadingMore ? 1 : 0),
-                              itemBuilder: (context, index) {
-                                if (index >= _items.length) {
-                                  return const Padding(
-                                    padding: EdgeInsets.all(16),
-                                    child: Center(
-                                      child: CircularProgressIndicator(),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.card,
+                              ),
+                              child: SortableTable(
+                                scrollController: _scrollController,
+                                sortKey: _sortKey,
+                                sortAscending: _sortAscending,
+                                onSort: _onSort,
+                                columns: const [
+                                  SortableColumn(
+                                    label: 'الصنف',
+                                    sortKey: 'name',
+                                  ),
+                                  SortableColumn(
+                                    label: 'الفئة',
+                                    sortKey: 'category',
+                                  ),
+                                  SortableColumn(
+                                    label: 'المخزون',
+                                    sortKey: 'stock',
+                                    numeric: true,
+                                  ),
+                                  SortableColumn(
+                                    label: 'الحد الأدنى',
+                                    sortKey: 'min_stock',
+                                    numeric: true,
+                                  ),
+                                ],
+                                rows: [
+                                  for (final item in _sortedItems)
+                                    SortableRow(
+                                      onTap: () => _openDetail(item),
+                                      cells: [
+                                        Text(
+                                          rowStr(item, ['name']),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        Text(
+                                          rowStr(item, ['category']),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        Text(
+                                          '${rowDouble(item, ['total_qty', 'qty_base', 'qty', 'stock'])} ${rowStr(item, ['base_unit'])}',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            color:
+                                                rowDouble(item, [
+                                                      'min_stock',
+                                                      'minStock',
+                                                    ]) >
+                                                    0 &&
+                                                    rowDouble(item, [
+                                                      'total_qty',
+                                                      'qty_base',
+                                                      'qty',
+                                                      'stock',
+                                                    ]) <=
+                                                        rowDouble(item, [
+                                                          'min_stock',
+                                                          'minStock',
+                                                        ])
+                                                ? AppColors.danger
+                                                : null,
+                                          ),
+                                        ),
+                                        Text(
+                                          rowDouble(item, [
+                                            'min_stock',
+                                            'minStock',
+                                          ]).toString(),
+                                        ),
+                                      ],
                                     ),
-                                  );
-                                }
-                                final item = _items[index];
-                                final total = rowDouble(item, [
-                                  'total_qty',
-                                  'qty_base',
-                                  'qty',
-                                  'stock',
-                                ]);
-                                final minStock = rowDouble(
-                                  item,
-                                  ['min_stock', 'minStock'],
-                                );
-                                final isLow =
-                                    minStock > 0 && total <= minStock;
-                                return ListTile(
-                                  leading: Icon(
-                                    Icons.inventory_2_outlined,
-                                    color: isLow
-                                        ? Colors.red
-                                        : Theme.of(context)
-                                            .colorScheme
-                                            .primary,
-                                  ),
-                                  title: Text(rowStr(item, ['name'])),
-                                  subtitle: Text(
-                                    '${rowStr(item, ['category'])} — المخزون: $total ${rowStr(item, ['base_unit'])}',
-                                  ),
-                                  trailing: isLow
-                                      ? const Chip(
-                                          label: Text('مخزون منخفض'),
-                                          backgroundColor:
-                                              Color(0xFFFFEBEE),
-                                        )
-                                      : null,
-                                  onTap: () => _openDetail(item),
-                                );
-                              },
+                                ],
+                              ),
                             ),
                           ),
+                          if (_loadingMore)
+                            const Padding(
+                              padding: EdgeInsets.all(AppSpacing.page),
+                              child: Center(
+                                child: CircularProgressIndicator(),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -491,7 +587,7 @@ class _ItemDetailPageState extends State<_ItemDetailPage> {
                           ? 'أدخل اسم الوحدة'
                           : null,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 TextFormField(
                   controller: factorController,
                   keyboardType: const TextInputType.numberWithOptions(
@@ -509,12 +605,12 @@ class _ItemDetailPageState extends State<_ItemDetailPage> {
                     return null;
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 AmountField(
                   label: 'سعر الشراء',
                   onMinorChanged: (value) => buyMinor = value,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.card),
                 AmountField(
                   label: 'سعر البيع',
                   onMinorChanged: (value) => sellMinor = value,
@@ -564,6 +660,78 @@ class _ItemDetailPageState extends State<_ItemDetailPage> {
     }
   }
 
+  Future<void> _showEditReorderPoint() async {
+    final controller = TextEditingController(
+      text: rowDouble(
+        widget.item,
+        ['reorder_point', 'reorderPoint'],
+      ).toString(),
+    );
+    final formKey = GlobalKey<FormState>();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('حد إعادة الطلب'),
+        content: Form(
+          key: formKey,
+          child: TextFormField(
+            controller: controller,
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: true,
+            ),
+            decoration: const InputDecoration(
+              labelText: 'حد إعادة الطلب',
+              border: OutlineInputBorder(),
+            ),
+            validator: (value) {
+              final parsed = double.tryParse(value ?? '');
+              if (parsed == null || parsed < 0) {
+                return 'أدخل قيمة صفر أو أكبر';
+              }
+              return null;
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (formKey.currentState!.validate()) {
+                Navigator.of(context).pop(true);
+              }
+            },
+            child: const Text('حفظ'),
+          ),
+        ],
+      ),
+    );
+    final value = double.tryParse(controller.text.trim()) ?? 0;
+    controller.dispose();
+    if (saved != true) {
+      return;
+    }
+    try {
+      await widget.service.setReorderPoint(_itemId, value);
+      setState(() {
+        widget.item['reorder_point'] = value;
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تم حفظ حد إعادة الطلب')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final name = rowStr(widget.item, ['name']);
@@ -577,16 +745,31 @@ class _ItemDetailPageState extends State<_ItemDetailPage> {
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(AppSpacing.page),
                     children: [
                       Text(
                         'الفئة: ${rowStr(widget.item, ['category'])} — وحدة الأساس: $baseUnit',
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: AppSpacing.gap),
                       Text(
                         'الباركود: ${rowStr(widget.item, ['barcode'], 'بدون باركود')}',
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: AppSpacing.gap),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'حد إعادة الطلب: ${rowDouble(widget.item, ['reorder_point', 'reorderPoint'])} $baseUnit',
+                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed: _showEditReorderPoint,
+                            icon: const Icon(Icons.edit_outlined),
+                            label: const Text('تعديل'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.section),
                       Row(
                         children: [
                           Text(
@@ -595,7 +778,7 @@ class _ItemDetailPageState extends State<_ItemDetailPage> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: AppSpacing.gap),
                       if (_stockByWarehouse.isEmpty)
                         const EmptyState(message: 'لا توجد بيانات بعد')
                       else
@@ -612,7 +795,7 @@ class _ItemDetailPageState extends State<_ItemDetailPage> {
                             ),
                           ),
                         ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: AppSpacing.section),
                       Row(
                         children: [
                           Text(
@@ -627,7 +810,7 @@ class _ItemDetailPageState extends State<_ItemDetailPage> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: AppSpacing.gap),
                       if (_units.isEmpty)
                         const EmptyState(message: 'لا توجد بيانات بعد')
                       else
@@ -659,12 +842,12 @@ class _ItemDetailPageState extends State<_ItemDetailPage> {
                             ),
                           ),
                         ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: AppSpacing.section),
                       Text(
                         'الدفعات',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: AppSpacing.gap),
                       if (_batches.isEmpty)
                         const EmptyState(message: 'لا توجد بيانات بعد')
                       else
