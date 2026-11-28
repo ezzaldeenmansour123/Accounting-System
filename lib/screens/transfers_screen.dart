@@ -4,6 +4,7 @@ import '../core/accounting_service.dart';
 import '../widgets/amount_field.dart';
 import '../widgets/data_helpers.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/search_picker.dart';
 
 /// Inter-warehouse transfers: list + creation form.
 /// The UI refuses a transfer whose source and destination are the same.
@@ -17,16 +18,37 @@ class TransfersScreen extends StatefulWidget {
 }
 
 class _TransfersScreenState extends State<TransfersScreen> {
+  static const int _pageSize = 50;
+
   bool _loading = true;
+  bool _loadingMore = false;
   String? _error;
   List<Map<String, Object?>> _transfers = [];
   List<Map<String, Object?>> _warehouses = [];
-  List<Map<String, Object?>> _items = [];
+  final ScrollController _scrollController = ScrollController();
+  bool _hasMore = true;
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.pixels >=
+            _scrollController.position.maxScrollExtent - 300 &&
+        _hasMore &&
+        !_loadingMore &&
+        !_loading) {
+      _loadMore();
+    }
   }
 
   Future<void> _load() async {
@@ -35,16 +57,17 @@ class _TransfersScreenState extends State<TransfersScreen> {
       _error = null;
     });
     try {
-      final transfers = await widget.service.listTransfers();
+      final transfers = await widget.service.listTransfers(
+        limit: _pageSize,
+      );
       final warehouses = await widget.service.listWarehouses();
-      final items = await widget.service.listItems();
       if (!mounted) {
         return;
       }
       setState(() {
         _transfers = transfers;
         _warehouses = warehouses;
-        _items = items;
+        _hasMore = transfers.length == _pageSize;
         _loading = false;
       });
     } catch (e) {
@@ -58,6 +81,35 @@ class _TransfersScreenState extends State<TransfersScreen> {
     }
   }
 
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) {
+      return;
+    }
+    setState(() {
+      _loadingMore = true;
+    });
+    try {
+      final page = await widget.service.listTransfers(
+        limit: _pageSize,
+        offset: _transfers.length,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _transfers = <Map<String, Object?>>[..._transfers, ...page];
+        _hasMore = page.length == _pageSize;
+        _loadingMore = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loadingMore = false;
+        });
+      }
+    }
+  }
+
   String _warehouseName(int? warehouseId) {
     for (final warehouse in _warehouses) {
       if (rowId(warehouse) == warehouseId) {
@@ -65,15 +117,6 @@ class _TransfersScreenState extends State<TransfersScreen> {
       }
     }
     return 'مستودع $warehouseId';
-  }
-
-  String _itemName(int? itemId) {
-    for (final item in _items) {
-      if (rowId(item) == itemId) {
-        return rowStr(item, ['name']);
-      }
-    }
-    return 'صنف $itemId';
   }
 
   Future<void> _showTransferDialog() async {
@@ -85,15 +128,10 @@ class _TransfersScreenState extends State<TransfersScreen> {
       );
       return;
     }
-    if (_items.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('لا توجد أصناف بعد')),
-      );
-      return;
-    }
     var fromId = rowId(_warehouses.first);
     var toId = rowId(_warehouses[1]);
-    var itemId = rowId(_items.first);
+    int? itemId;
+    var itemName = 'اضغط لاختيار الصنف';
     var qty = 1.0;
     var transportMinor = 0;
     final saved = await showDialog<bool>(
@@ -143,23 +181,33 @@ class _TransfersScreenState extends State<TransfersScreen> {
                   },
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<int>(
-                  initialValue: itemId,
-                  decoration: const InputDecoration(
-                    labelText: 'الصنف',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: _items.map((item) {
-                    return DropdownMenuItem<int>(
-                      value: rowId(item),
-                      child: Text(rowStr(item, ['name'])),
+                InkWell(
+                  onTap: () async {
+                    final picked = await SearchPicker.show(
+                      context: context,
+                      title: 'اختر الصنف',
+                      searchHint: 'ابحث ببداية الاسم أو الباركود…',
+                      search: (query) => widget.service.listItems(
+                        limit: 30,
+                        query: query,
+                      ),
                     );
-                  }).toList(),
-                  onChanged: (value) {
-                    if (value != null) {
-                      setDialogState(() => itemId = value);
+                    if (picked != null) {
+                      setDialogState(() {
+                        itemId = rowId(picked);
+                        itemName = rowStr(picked, ['name']);
+                      });
                     }
                   },
+                  borderRadius: BorderRadius.circular(4),
+                  child: InputDecorator(
+                    decoration: const InputDecoration(
+                      labelText: 'الصنف',
+                      border: OutlineInputBorder(),
+                      suffixIcon: Icon(Icons.search),
+                    ),
+                    child: Text(itemName),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
@@ -270,15 +318,29 @@ class _TransfersScreenState extends State<TransfersScreen> {
                   : RefreshIndicator(
                       onRefresh: _load,
                       child: ListView.builder(
-                        itemCount: _transfers.length,
+                        controller: _scrollController,
+                        itemCount: _transfers.length +
+                            (_loadingMore ? 1 : 0),
                         itemBuilder: (context, index) {
+                          if (index >= _transfers.length) {
+                            return const Padding(
+                              padding: EdgeInsets.all(16),
+                              child: Center(
+                                child: CircularProgressIndicator(),
+                              ),
+                            );
+                          }
                           final transfer = _transfers[index];
                           final fromId = rowId(transfer, 'from_warehouse_id');
                           final toId = rowId(transfer, 'to_warehouse_id');
                           return ListTile(
                             leading: const Icon(Icons.swap_horiz),
                             title: Text(
-                              _itemName(rowId(transfer, 'item_id')),
+                              rowStr(
+                                transfer,
+                                ['item_name', 'name'],
+                                'صنف ${rowId(transfer, 'item_id') ?? ''}',
+                              ),
                             ),
                             subtitle: Text(
                               '${_warehouseName(fromId)} إلى ${_warehouseName(toId)} — ${rowStr(transfer, ['date', 'created_at'])}',

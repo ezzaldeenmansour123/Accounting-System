@@ -23,15 +23,37 @@ class SalesScreen extends StatefulWidget {
 }
 
 class _SalesScreenState extends State<SalesScreen> {
+  static const int _pageSize = 50;
+
   bool _loading = true;
+  bool _loadingMore = false;
   String? _error;
   List<Map<String, Object?>> _invoices = [];
+  final ScrollController _scrollController = ScrollController();
+  bool _hasMore = true;
   String _baseCurrency = 'SAR';
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.pixels >=
+            _scrollController.position.maxScrollExtent - 300 &&
+        _hasMore &&
+        !_loadingMore &&
+        !_loading) {
+      _loadMore();
+    }
   }
 
   Future<void> _load() async {
@@ -40,13 +62,16 @@ class _SalesScreenState extends State<SalesScreen> {
       _error = null;
     });
     try {
-      final invoices = await widget.service.listSalesInvoices();
+      final invoices = await widget.service.listSalesInvoices(
+        limit: _pageSize,
+      );
       final base = await widget.service.getBaseCurrency();
       if (!mounted) {
         return;
       }
       setState(() {
         _invoices = invoices;
+        _hasMore = invoices.length == _pageSize;
         _baseCurrency = base.toString();
         _loading = false;
       });
@@ -58,6 +83,35 @@ class _SalesScreenState extends State<SalesScreen> {
         _loading = false;
         _error = e.toString();
       });
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) {
+      return;
+    }
+    setState(() {
+      _loadingMore = true;
+    });
+    try {
+      final page = await widget.service.listSalesInvoices(
+        limit: _pageSize,
+        offset: _invoices.length,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _invoices = <Map<String, Object?>>[..._invoices, ...page];
+        _hasMore = page.length == _pageSize;
+        _loadingMore = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loadingMore = false;
+        });
+      }
     }
   }
 
@@ -134,8 +188,18 @@ class _SalesScreenState extends State<SalesScreen> {
                   : RefreshIndicator(
                       onRefresh: _load,
                       child: ListView.builder(
-                        itemCount: _invoices.length,
+                        controller: _scrollController,
+                        itemCount: _invoices.length +
+                            (_loadingMore ? 1 : 0),
                         itemBuilder: (context, index) {
+                          if (index >= _invoices.length) {
+                            return const Padding(
+                              padding: EdgeInsets.all(16),
+                              child: Center(
+                                child: CircularProgressIndicator(),
+                              ),
+                            );
+                          }
                           final invoice = _invoices[index];
                           final customerId = rowId(
                             invoice,

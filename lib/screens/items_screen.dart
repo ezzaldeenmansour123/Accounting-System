@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/accounting_service.dart';
@@ -18,15 +20,51 @@ class ItemsScreen extends StatefulWidget {
 }
 
 class _ItemsScreenState extends State<ItemsScreen> {
+  static const int _pageSize = 50;
+
   bool _loading = true;
+  bool _loadingMore = false;
   String? _error;
   List<Map<String, Object?>> _items = [];
-  final Map<int, double> _totalStock = {};
+  final ScrollController _scrollController = ScrollController();
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
+  String _query = '';
+  bool _hasMore = true;
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    _searchController.dispose();
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.pixels >=
+            _scrollController.position.maxScrollExtent - 300 &&
+        _hasMore &&
+        !_loadingMore &&
+        !_loading) {
+      _loadMore();
+    }
+  }
+
+  void _onSearchChanged(String text) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      setState(() {
+        _query = text.trim();
+      });
+      _load();
+    });
   }
 
   Future<void> _load() async {
@@ -35,28 +73,18 @@ class _ItemsScreenState extends State<ItemsScreen> {
       _error = null;
     });
     try {
-      final items = await widget.service.listItems();
-      final totals = <int, double>{};
-      for (final item in items) {
-        final id = rowId(item);
-        if (id == null) {
-          continue;
-        }
-        final perWarehouse =
-            await widget.service.itemStockByWarehouse(id);
-        var total = 0.0;
-        for (final row in perWarehouse) {
-          total += rowDouble(row, ['qty_base', 'qty', 'stock']);
-        }
-        totals[id] = total;
-      }
+      // استعلام واحد يجلب الصفحة مع الرصيد الإجمالي لكل صنف
+      // (total_qty) — بلا استعلام منفصل لكل صنف.
+      final items = await widget.service.listItemsWithTotalStock(
+        limit: _pageSize,
+        query: _query.isEmpty ? null : _query,
+      );
       if (!mounted) {
         return;
       }
       setState(() {
         _items = items;
-        _totalStock.clear();
-        _totalStock.addAll(totals);
+        _hasMore = items.length == _pageSize;
         _loading = false;
       });
     } catch (e) {
@@ -67,6 +95,36 @@ class _ItemsScreenState extends State<ItemsScreen> {
         _loading = false;
         _error = e.toString();
       });
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) {
+      return;
+    }
+    setState(() {
+      _loadingMore = true;
+    });
+    try {
+      final page = await widget.service.listItemsWithTotalStock(
+        limit: _pageSize,
+        offset: _items.length,
+        query: _query.isEmpty ? null : _query,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _items = <Map<String, Object?>>[..._items, ...page];
+        _hasMore = page.length == _pageSize;
+        _loadingMore = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loadingMore = false;
+        });
+      }
     }
   }
 
@@ -205,13 +263,17 @@ class _ItemsScreenState extends State<ItemsScreen> {
       if (!mounted) {
         return;
       }
-      final created = _items.firstWhere(
-        (row) => rowId(row) == id,
-        orElse: () => <String, Object?>{},
-      );
-      if (created.isNotEmpty) {
-        await _openDetail(created);
-      }
+      // فتح صفحة التفاصيل مباشرة من بيانات الإدخال: الصنف الجديد قد
+      // لا يكون في الصفحة الأولى بعد الترقيم.
+      await _openDetail(<String, Object?>{
+        'id': id,
+        'name': name,
+        'barcode': barcode,
+        'category': category,
+        'base_unit': baseUnit,
+        'min_stock': minStock,
+        'has_expiry': hasExpiry ? 1 : 0,
+      });
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -260,41 +322,73 @@ class _ItemsScreenState extends State<ItemsScreen> {
                   ? const EmptyState(message: 'لا توجد بيانات بعد')
                   : RefreshIndicator(
                       onRefresh: _load,
-                      child: ListView.builder(
-                        itemCount: _items.length,
-                        itemBuilder: (context, index) {
-                          final item = _items[index];
-                          final id = rowId(item);
-                          final total =
-                              id == null ? 0.0 : (_totalStock[id] ?? 0);
-                          final minStock = rowDouble(
-                            item,
-                            ['min_stock', 'minStock'],
-                          );
-                          final isLow =
-                              minStock > 0 && total <= minStock;
-                          return ListTile(
-                            leading: Icon(
-                              Icons.inventory_2_outlined,
-                              color: isLow
-                                  ? Colors.red
-                                  : Theme.of(context)
-                                      .colorScheme
-                                      .primary,
+                      child: Column(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: TextField(
+                              controller: _searchController,
+                              decoration: const InputDecoration(
+                                hintText: 'ابحث ببداية الاسم أو الباركود…',
+                                prefixIcon: Icon(Icons.search),
+                                border: OutlineInputBorder(),
+                              ),
+                              onChanged: _onSearchChanged,
                             ),
-                            title: Text(rowStr(item, ['name'])),
-                            subtitle: Text(
-                              '${rowStr(item, ['category'])} — المخزون: $total ${rowStr(item, ['base_unit'])}',
+                          ),
+                          Expanded(
+                            child: ListView.builder(
+                              controller: _scrollController,
+                              itemCount: _items.length +
+                                  (_loadingMore ? 1 : 0),
+                              itemBuilder: (context, index) {
+                                if (index >= _items.length) {
+                                  return const Padding(
+                                    padding: EdgeInsets.all(16),
+                                    child: Center(
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                  );
+                                }
+                                final item = _items[index];
+                                final total = rowDouble(item, [
+                                  'total_qty',
+                                  'qty_base',
+                                  'qty',
+                                  'stock',
+                                ]);
+                                final minStock = rowDouble(
+                                  item,
+                                  ['min_stock', 'minStock'],
+                                );
+                                final isLow =
+                                    minStock > 0 && total <= minStock;
+                                return ListTile(
+                                  leading: Icon(
+                                    Icons.inventory_2_outlined,
+                                    color: isLow
+                                        ? Colors.red
+                                        : Theme.of(context)
+                                            .colorScheme
+                                            .primary,
+                                  ),
+                                  title: Text(rowStr(item, ['name'])),
+                                  subtitle: Text(
+                                    '${rowStr(item, ['category'])} — المخزون: $total ${rowStr(item, ['base_unit'])}',
+                                  ),
+                                  trailing: isLow
+                                      ? const Chip(
+                                          label: Text('مخزون منخفض'),
+                                          backgroundColor:
+                                              Color(0xFFFFEBEE),
+                                        )
+                                      : null,
+                                  onTap: () => _openDetail(item),
+                                );
+                              },
                             ),
-                            trailing: isLow
-                                ? const Chip(
-                                    label: Text('مخزون منخفض'),
-                                    backgroundColor: Color(0xFFFFEBEE),
-                                  )
-                                : null,
-                            onTap: () => _openDetail(item),
-                          );
-                        },
+                          ),
+                        ],
                       ),
                     ),
     );

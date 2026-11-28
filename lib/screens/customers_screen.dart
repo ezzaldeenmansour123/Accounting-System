@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/accounting_service.dart';
@@ -19,16 +21,52 @@ class CustomersScreen extends StatefulWidget {
 }
 
 class _CustomersScreenState extends State<CustomersScreen> {
+  static const int _pageSize = 50;
+
   bool _loading = true;
+  bool _loadingMore = false;
   String? _error;
   List<Map<String, Object?>> _customers = [];
-  final Map<int, int> _balances = {};
+  final ScrollController _scrollController = ScrollController();
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
+  String _query = '';
+  bool _hasMore = true;
   String _baseCurrency = 'SAR';
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    _searchController.dispose();
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.pixels >=
+            _scrollController.position.maxScrollExtent - 300 &&
+        _hasMore &&
+        !_loadingMore &&
+        !_loading) {
+      _loadMore();
+    }
+  }
+
+  void _onSearchChanged(String text) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      setState(() {
+        _query = text.trim();
+      });
+      _load();
+    });
   }
 
   Future<void> _load() async {
@@ -37,22 +75,20 @@ class _CustomersScreenState extends State<CustomersScreen> {
       _error = null;
     });
     try {
-      final customers = await widget.service.listCustomers();
+      // استعلام واحد يجلب الصفحة مع الأرصدة (balance_minor) — بلا
+      // استعلام رصيد منفصل (4 استعلامات) لكل عميل.
+      final customers =
+          await widget.service.listCustomersWithBalances(
+        limit: _pageSize,
+        query: _query.isEmpty ? null : _query,
+      );
       final base = await widget.service.getBaseCurrency();
-      final balances = <int, int>{};
-      for (final customer in customers) {
-        final id = rowId(customer);
-        if (id != null) {
-          balances[id] = await widget.service.customerBalanceMinor(id);
-        }
-      }
       if (!mounted) {
         return;
       }
       setState(() {
         _customers = customers;
-        _balances.clear();
-        _balances.addAll(balances);
+        _hasMore = customers.length == _pageSize;
         _baseCurrency = base.toString();
         _loading = false;
       });
@@ -64,6 +100,36 @@ class _CustomersScreenState extends State<CustomersScreen> {
         _loading = false;
         _error = e.toString();
       });
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) {
+      return;
+    }
+    setState(() {
+      _loadingMore = true;
+    });
+    try {
+      final page = await widget.service.listCustomersWithBalances(
+        limit: _pageSize,
+        offset: _customers.length,
+        query: _query.isEmpty ? null : _query,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _customers = <Map<String, Object?>>[..._customers, ...page];
+        _hasMore = page.length == _pageSize;
+        _loadingMore = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loadingMore = false;
+        });
+      }
     }
   }
 
@@ -203,34 +269,63 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   ? const EmptyState(message: 'لا توجد بيانات بعد')
                   : RefreshIndicator(
                       onRefresh: _load,
-                      child: ListView.builder(
-                        itemCount: _customers.length,
-                        itemBuilder: (context, index) {
-                          final customer = _customers[index];
-                          final id = rowId(customer);
-                          final balance = id == null
-                              ? 0
-                              : (_balances[id] ?? 0);
-                          return ListTile(
-                            leading: const Icon(Icons.person_outlined),
-                            title: Text(rowStr(customer, ['name'])),
-                            subtitle: Text(
-                              rowStr(customer, ['phone'], 'بدون هاتف'),
-                            ),
-                            trailing: MoneyText(
-                              minor: balance,
-                              currency: _baseCurrency,
-                              style: TextStyle(
-                                color: balance > 0
-                                    ? Colors.red
-                                    : Theme.of(context)
-                                        .colorScheme
-                                        .primary,
+                      child: Column(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: TextField(
+                              controller: _searchController,
+                              decoration: const InputDecoration(
+                                hintText: 'ابحث ببداية الاسم…',
+                                prefixIcon: Icon(Icons.search),
+                                border: OutlineInputBorder(),
                               ),
+                              onChanged: _onSearchChanged,
                             ),
-                            onTap: () => _openDetail(customer),
-                          );
-                        },
+                          ),
+                          Expanded(
+                            child: ListView.builder(
+                              controller: _scrollController,
+                              itemCount: _customers.length +
+                                  (_loadingMore ? 1 : 0),
+                              itemBuilder: (context, index) {
+                                if (index >= _customers.length) {
+                                  return const Padding(
+                                    padding: EdgeInsets.all(16),
+                                    child: Center(
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                  );
+                                }
+                                final customer = _customers[index];
+                                final balance = rowInt(customer, [
+                                  'balance_minor',
+                                  'balance',
+                                ]);
+                                return ListTile(
+                                  leading:
+                                      const Icon(Icons.person_outlined),
+                                  title: Text(rowStr(customer, ['name'])),
+                                  subtitle: Text(
+                                    rowStr(customer, ['phone'], 'بدون هاتف'),
+                                  ),
+                                  trailing: MoneyText(
+                                    minor: balance,
+                                    currency: _baseCurrency,
+                                    style: TextStyle(
+                                      color: balance > 0
+                                          ? Colors.red
+                                          : Theme.of(context)
+                                              .colorScheme
+                                              .primary,
+                                    ),
+                                  ),
+                                  onTap: () => _openDetail(customer),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
                       ),
                     ),
     );
@@ -481,32 +576,38 @@ class _CustomerDetailPageState extends State<_CustomerDetailPage> {
                       if (_statement.isEmpty)
                         const EmptyState(message: 'لا توجد بيانات بعد')
                       else
-                        ..._statement.map(
-                          (row) => ListTile(
-                            title: Text(
-                              rowStr(row, [
-                                'description',
-                                'type',
-                                'notes',
-                                'ref_type',
-                              ], 'حركة'),
-                            ),
-                            subtitle: Text(
-                              '${rowStr(row, ['date', 'created_at'])} — الرصيد: ${Money.format(rowInt(row, ['balance_base_minor']), _baseCurrency)}',
-                            ),
-                            trailing: MoneyText(
-                              minor: rowInt(row, [
-                                'amount_base_minor',
-                                'amount_minor',
-                                'amount',
-                              ]),
-                              currency: rowStr(
-                                row,
-                                ['currency'],
-                                _baseCurrency,
+                        ListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: _statement.length,
+                          itemBuilder: (context, index) {
+                            final row = _statement[index];
+                            return ListTile(
+                              title: Text(
+                                rowStr(row, [
+                                  'description',
+                                  'type',
+                                  'notes',
+                                  'ref_type',
+                                ], 'حركة'),
                               ),
-                            ),
-                          ),
+                              subtitle: Text(
+                                '${rowStr(row, ['date', 'created_at'])} — الرصيد: ${Money.format(rowInt(row, ['balance_base_minor']), _baseCurrency)}',
+                              ),
+                              trailing: MoneyText(
+                                minor: rowInt(row, [
+                                  'amount_base_minor',
+                                  'amount_minor',
+                                  'amount',
+                                ]),
+                                currency: rowStr(
+                                  row,
+                                  ['currency'],
+                                  _baseCurrency,
+                                ),
+                              ),
+                            );
+                          },
                         ),
                     ],
                   ),
