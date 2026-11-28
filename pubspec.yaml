@@ -28,6 +28,10 @@ dependencies:
   # modernised for AGP 9 / Kotlin 2.x — 10.3.10 fails CI with
   # "Cannot add extension with name 'kotlin'" under AGP 9.3.1.
   file_picker: ^11.0.3
+  # Phase 3 — export + printing (Worker C).
+  excel: ^4.0.6
+  pdf: ^3.11.3
+  printing: ^5.14.0
 
 dev_dependencies:
   flutter_test:
@@ -36,3 +40,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/fonts/NotoNaskhArabic.ttf
+  fonts:
+    - family: NotoNaskhArabic
+      fonts:
+        - asset: assets/fonts/NotoNaskhArabic.ttf
