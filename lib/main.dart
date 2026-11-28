@@ -7,14 +7,17 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'core/accounting_service.dart';
 import 'core/database.dart';
 import 'core/permissions.dart';
+import 'core/theme.dart';
 import 'screens/aging_screen.dart';
 import 'screens/cash_screen.dart';
 import 'screens/cheques_screen.dart';
 import 'screens/collections_screen.dart';
 import 'screens/customers_screen.dart';
+import 'screens/expenses_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/purchase_screen.dart';
+import 'screens/reports_screen.dart';
 import 'screens/sales_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/stock_screen.dart';
@@ -77,10 +80,7 @@ class _AccountingAppState extends State<AccountingApp> {
         GlobalWidgetsLocalizations.delegate,
       ],
       supportedLocales: const [Locale('ar')],
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-        useMaterial3: true,
-      ),
+      theme: AppTheme.light(),
       home: _loggedIn
           ? HomeShell(
               service: _service,
@@ -118,6 +118,8 @@ const List<_Tab> _tabs = [
   _Tab(label: 'الشيكات', icon: Icons.receipt_long_outlined),
   _Tab(label: 'التحصيل', icon: Icons.payments_outlined),
   _Tab(label: 'الأعمار', icon: Icons.schedule_outlined),
+  _Tab(label: 'المصروفات', icon: Icons.receipt_outlined),
+  _Tab(label: 'التقارير', icon: Icons.bar_chart_outlined),
   _Tab(label: 'الإعدادات', icon: Icons.settings_outlined),
 ];
 
@@ -206,6 +208,16 @@ class _HomeShellState extends State<HomeShell> {
         ),
         (
           tab: _tabs[11],
+          screen: ExpensesScreen(service: widget.service),
+          permission: 'expenses.view',
+        ),
+        (
+          tab: _tabs[12],
+          screen: ReportsScreen(service: widget.service),
+          permission: 'reports.view',
+        ),
+        (
+          tab: _tabs[13],
           screen: SettingsScreen(
             service: widget.service,
             database: widget.database,
