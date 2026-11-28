@@ -1,0 +1,823 @@
+import 'package:flutter/material.dart';
+
+import '../core/accounting_service.dart';
+import '../core/money.dart';
+import 'amount_field.dart';
+import 'data_helpers.dart';
+import 'empty_state.dart';
+import 'money_text.dart';
+
+/// Data collected by [InvoiceForm] and handed to the caller, which
+/// performs the real service call and returns its [InvoiceResult].
+class InvoiceFormData {
+  const InvoiceFormData({
+    required this.partyId,
+    required this.warehouseId,
+    required this.currency,
+    required this.exchangeRate,
+    required this.lines,
+    required this.discountMinor,
+    required this.paidMinor,
+    required this.transportCostMinor,
+    this.notes,
+    this.batchExpiryDate,
+  });
+
+  final int? partyId;
+  final int warehouseId;
+  final String currency;
+  final double exchangeRate;
+  final List<InvoiceLineInput> lines;
+  final int discountMinor;
+  final int paidMinor;
+  final int transportCostMinor;
+  final String? notes;
+  final String? batchExpiryDate;
+}
+
+class _LineDraft {
+  _LineDraft({
+    required this.itemId,
+    required this.units,
+  });
+
+  final int itemId;
+  final List<Map<String, Object?>> units;
+  final TextEditingController priceController = TextEditingController();
+  String? unit;
+  double qty = 1;
+  int unitPriceMinor = 0;
+
+  int get lineTotalMinor => (qty * unitPriceMinor).round();
+
+  void setPrice(int minor) {
+    unitPriceMinor = minor;
+    final value = minor / 100;
+    priceController.text = value.truncateToDouble() == value
+        ? value.toInt().toString()
+        : value.toString();
+  }
+
+  void dispose() {
+    priceController.dispose();
+  }
+}
+
+/// One shared invoice form for sales and purchases.
+///
+/// [isPurchase] switches the party label (supplier instead of customer),
+/// the default line price (buy price instead of sell price) and shows the
+/// optional batch expiry date field. The caller supplies [onSubmit], which
+/// must call the matching service method and return its [InvoiceResult];
+/// this form handles the saving state, the insufficient-stock and
+/// cash-customer errors, the credit-limit warning dialog and popping.
+class InvoiceForm extends StatefulWidget {
+  const InvoiceForm({
+    super.key,
+    required this.service,
+    required this.isPurchase,
+    required this.onSubmit,
+  });
+
+  final AccountingService service;
+  final bool isPurchase;
+  final Future<InvoiceResult> Function(InvoiceFormData data) onSubmit;
+
+  @override
+  State<InvoiceForm> createState() => _InvoiceFormState();
+}
+
+class _InvoiceFormState extends State<InvoiceForm> {
+  final _formKey = GlobalKey<FormState>();
+  final _notesController = TextEditingController();
+  final _rateController = TextEditingController(text: '1');
+
+  bool _loading = true;
+  bool _saving = false;
+  String? _loadError;
+  List<Map<String, Object?>> _warehouses = [];
+  List<Map<String, Object?>> _parties = [];
+  List<Map<String, Object?>> _items = [];
+  String _baseCurrency = 'SAR';
+
+  int? _partyId;
+  int? _warehouseId;
+  String _currency = 'SAR';
+  double _rate = 1;
+  final List<_LineDraft> _lines = [];
+  int _discountMinor = 0;
+  int _paidMinor = 0;
+  int _transportMinor = 0;
+  String? _batchExpiryDate;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _notesController.dispose();
+    _rateController.dispose();
+    for (final line in _lines) {
+      line.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
+    try {
+      final warehouses = await widget.service.listWarehouses();
+      final parties = widget.isPurchase
+          ? await widget.service.listSuppliers()
+          : await widget.service.listCustomers();
+      final items = await widget.service.listItems();
+      final base = await widget.service.getBaseCurrency();
+      final baseCurrency = base.toString();
+      final rate = await _rateFor(_currency, baseCurrency);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _warehouses = warehouses;
+        _parties = parties;
+        _items = items;
+        _baseCurrency = baseCurrency;
+        _currency = baseCurrency;
+        _rate = rate;
+        _rateController.text = _formatRate(rate);
+        _warehouseId =
+            warehouses.isEmpty ? null : rowId(warehouses.first);
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _loadError = e.toString();
+      });
+    }
+  }
+
+  Future<double> _rateFor(String currency, String baseCurrency) async {
+    if (currency == baseCurrency) {
+      return 1;
+    }
+    return widget.service.getExchangeRate(currency);
+  }
+
+  static String _formatRate(double rate) {
+    if (rate.truncateToDouble() == rate) {
+      return rate.toInt().toString();
+    }
+    return rate.toString();
+  }
+
+  Future<void> _onCurrencyChanged(String? currency) async {
+    if (currency == null) {
+      return;
+    }
+    final rate = await _rateFor(currency, _baseCurrency);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _currency = currency;
+      _rate = rate;
+      _rateController.text = _formatRate(rate);
+    });
+  }
+
+  Future<void> _addWarehouse() async {
+    final nameController = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('مستودع جديد'),
+        content: TextField(
+          controller: nameController,
+          decoration: const InputDecoration(
+            labelText: 'اسم المستودع',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(context).pop(nameController.text.trim()),
+            child: const Text('حفظ'),
+          ),
+        ],
+      ),
+    );
+    nameController.dispose();
+    if (name == null || name.isEmpty) {
+      return;
+    }
+    try {
+      await widget.service.createWarehouse(name);
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
+  Future<void> _addLine() async {
+    if (_items.isEmpty) {
+      return;
+    }
+    final itemId = rowId(_items.first);
+    if (itemId == null) {
+      return;
+    }
+    try {
+      final units = await widget.service.listItemUnits(itemId);
+      if (!mounted) {
+        return;
+      }
+      final draft = _LineDraft(itemId: itemId, units: units);
+      if (units.isNotEmpty) {
+        draft.unit = rowStr(units.first, ['unit', 'name']);
+        draft.setPrice(
+          rowInt(
+            units.first,
+            widget.isPurchase
+                ? ['buy_price_minor', 'buy_price']
+                : ['sell_price_minor', 'sell_price'],
+          ),
+        );
+      }
+      setState(() {
+        _lines.add(draft);
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
+  Future<void> _onLineItemChanged(_LineDraft draft, int? itemId) async {
+    if (itemId == null) {
+      return;
+    }
+    try {
+      final units = await widget.service.listItemUnits(itemId);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        final index = _lines.indexOf(draft);
+        final replacement = _LineDraft(itemId: itemId, units: units)
+          ..qty = draft.qty;
+        if (units.isNotEmpty) {
+          replacement.unit = rowStr(units.first, ['unit', 'name']);
+          replacement.setPrice(
+            rowInt(
+              units.first,
+              widget.isPurchase
+                  ? ['buy_price_minor', 'buy_price']
+                  : ['sell_price_minor', 'sell_price'],
+            ),
+          );
+        }
+        _lines[index].dispose();
+        _lines[index] = replacement;
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
+  void _onLineUnitChanged(_LineDraft draft, String? unit) {
+    if (unit == null) {
+      return;
+    }
+    final match = draft.units.firstWhere(
+      (row) => rowStr(row, ['unit', 'name']) == unit,
+      orElse: () => <String, Object?>{},
+    );
+    setState(() {
+      draft.unit = unit;
+      if (match.isNotEmpty) {
+        draft.setPrice(
+          rowInt(
+            match,
+            widget.isPurchase
+                ? ['buy_price_minor', 'buy_price']
+                : ['sell_price_minor', 'sell_price'],
+          ),
+        );
+      }
+    });
+  }
+
+  int get _linesTotalMinor =>
+      _lines.fold(0, (sum, line) => sum + line.lineTotalMinor);
+
+  int get _grandTotalMinor =>
+      _linesTotalMinor - _discountMinor + _transportMinor;
+
+  Future<void> _pickExpiryDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: now,
+      lastDate: DateTime(now.year + 10),
+    );
+    if (picked == null) {
+      return;
+    }
+    setState(() {
+      _batchExpiryDate =
+          '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+    });
+  }
+
+  Future<void> _save() async {
+    if (_warehouseId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('اختر المستودع أولاً')),
+      );
+      return;
+    }
+    if (_lines.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('أضف سطراً واحداً على الأقل')),
+      );
+      return;
+    }
+    for (final line in _lines) {
+      if (line.unit == null || line.unit!.isEmpty || line.qty <= 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('أكمل بيانات كل سطر: الوحدة والكمية')),
+        );
+        return;
+      }
+    }
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+    if (_partyId == null && _paidMinor != _grandTotalMinor) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('الفاتورة النقدية يجب أن تُدفع كاملاً'),
+        ),
+      );
+      return;
+    }
+    final data = InvoiceFormData(
+      partyId: _partyId,
+      warehouseId: _warehouseId!,
+      currency: _currency,
+      exchangeRate: _rate,
+      lines: _lines
+          .map(
+            (line) => InvoiceLineInput(
+              itemId: line.itemId,
+              unit: line.unit!,
+              qty: line.qty,
+              unitPriceMinor: line.unitPriceMinor,
+            ),
+          )
+          .toList(),
+      discountMinor: _discountMinor,
+      paidMinor: _paidMinor,
+      transportCostMinor: _transportMinor,
+      notes: _notesController.text.trim().isEmpty
+          ? null
+          : _notesController.text.trim(),
+      batchExpiryDate: _batchExpiryDate,
+    );
+    setState(() {
+      _saving = true;
+    });
+    try {
+      final result = await widget.onSubmit(data);
+      if (!mounted) {
+        return;
+      }
+      if (result.creditLimitExceeded) {
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('تنبيه: تجاوز حد الائتمان'),
+            content: const Text(
+              'تم حفظ الفاتورة، لكن إجمالي رصيد العميل تجاوز حد الائتمان المحدد له.',
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('حسناً'),
+              ),
+            ],
+          ),
+        );
+      }
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _saving = false;
+      });
+      final message = e is StateError &&
+              e.message.contains('insufficient stock')
+          ? 'المخزون غير كافٍ'
+          : e.toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_loadError != null) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(widget.isPurchase ? 'فاتورة شراء جديدة' : 'فاتورة بيع جديدة'),
+        ),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_loadError!),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: _load,
+                child: const Text('إعادة المحاولة'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_warehouses.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(widget.isPurchase ? 'فاتورة شراء جديدة' : 'فاتورة بيع جديدة'),
+        ),
+        body: EmptyState(
+          message: 'لا يوجد مستودع بعد — أضف مستودعاً أولاً لإنشاء فاتورة',
+          icon: Icons.warehouse_outlined,
+          action: FilledButton(
+            onPressed: _addWarehouse,
+            child: const Text('إضافة مستودع'),
+          ),
+        ),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.isPurchase ? 'فاتورة شراء جديدة' : 'فاتورة بيع جديدة'),
+      ),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            DropdownButtonFormField<int?>(
+              initialValue: _partyId,
+              decoration: InputDecoration(
+                labelText: widget.isPurchase ? 'المورد' : 'العميل',
+                border: const OutlineInputBorder(),
+              ),
+              items: [
+                DropdownMenuItem<int?>(
+                  value: null,
+                  child: Text(
+                    widget.isPurchase ? 'بدون مورد' : 'نقدي (بدون عميل)',
+                  ),
+                ),
+                ..._parties.map((party) {
+                  final id = rowId(party);
+                  return DropdownMenuItem<int?>(
+                    value: id,
+                    child: Text(rowStr(party, ['name'])),
+                  );
+                }),
+              ],
+              onChanged: (value) => setState(() => _partyId = value),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int>(
+              initialValue: _warehouseId,
+              decoration: const InputDecoration(
+                labelText: 'المستودع',
+                border: OutlineInputBorder(),
+              ),
+              items: _warehouses.map((warehouse) {
+                return DropdownMenuItem<int>(
+                  value: rowId(warehouse),
+                  child: Text(rowStr(warehouse, ['name'])),
+                );
+              }).toList(),
+              onChanged: (value) => setState(() => _warehouseId = value),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _currency,
+                    decoration: const InputDecoration(
+                      labelText: 'العملة',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'SAR', child: Text('ريال سعودي (SAR)')),
+                      DropdownMenuItem(value: 'YER', child: Text('ريال يمني (YER)')),
+                      DropdownMenuItem(value: 'USD', child: Text('دولار (USD)')),
+                    ],
+                    onChanged: _onCurrencyChanged,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextFormField(
+                    controller: _rateController,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'سعر الصرف',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (text) {
+                      _rate = double.tryParse(text.trim()) ?? 1;
+                    },
+                  ),
+                ),
+              ],
+            ),
+            if (widget.isPurchase) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _batchExpiryDate == null
+                          ? 'تاريخ انتهاء الدفعة: بدون تاريخ'
+                          : 'تاريخ انتهاء الدفعة: $_batchExpiryDate',
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _pickExpiryDate,
+                    child: const Text('اختيار التاريخ'),
+                  ),
+                  if (_batchExpiryDate != null)
+                    TextButton(
+                      onPressed: () =>
+                          setState(() => _batchExpiryDate = null),
+                      child: const Text('إلغاء'),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Text(
+                  'السطور',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const Spacer(),
+                FilledButton.icon(
+                  onPressed: _items.isEmpty ? null : _addLine,
+                  icon: const Icon(Icons.add),
+                  label: const Text('إضافة سطر'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (_lines.isEmpty)
+              const EmptyState(
+                message: 'لا توجد سطور بعد',
+                icon: Icons.receipt_long_outlined,
+              )
+            else
+              ..._lines.map(_buildLineCard),
+            const SizedBox(height: 20),
+            AmountField(
+              label: 'الخصم',
+              onMinorChanged: (value) =>
+                  setState(() => _discountMinor = value),
+            ),
+            const SizedBox(height: 12),
+            AmountField(
+              label: 'المبلغ المدفوع',
+              onMinorChanged: (value) => setState(() => _paidMinor = value),
+            ),
+            const SizedBox(height: 12),
+            AmountField(
+              label: 'تكلفة النقل',
+              onMinorChanged: (value) =>
+                  setState(() => _transportMinor = value),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _notesController,
+              decoration: const InputDecoration(
+                labelText: 'ملاحظات (اختياري)',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 2,
+            ),
+            const SizedBox(height: 20),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('مجموع السطور'),
+                        MoneyText(
+                          minor: _linesTotalMinor,
+                          currency: _currency,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'الإجمالي',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        MoneyText(
+                          minor: _grandTotalMinor,
+                          currency: _currency,
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: _saving ? null : _save,
+              child: _saving
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('حفظ الفاتورة'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLineCard(_LineDraft line) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<int>(
+                    initialValue: line.itemId,
+                    decoration: const InputDecoration(
+                      labelText: 'الصنف',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: _items.map((item) {
+                      return DropdownMenuItem<int>(
+                        value: rowId(item),
+                        child: Text(rowStr(item, ['name'])),
+                      );
+                    }).toList(),
+                    onChanged: (value) => _onLineItemChanged(line, value),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => setState(() {
+                    _lines.remove(line);
+                    line.dispose();
+                  }),
+                  icon: const Icon(Icons.delete_outline),
+                  tooltip: 'حذف السطر',
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: line.unit,
+                    decoration: const InputDecoration(
+                      labelText: 'الوحدة',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: line.units
+                        .map((unitRow) =>
+                            rowStr(unitRow, ['unit', 'name']))
+                        .where((unit) => unit.isNotEmpty)
+                        .map(
+                          (unit) => DropdownMenuItem(
+                            value: unit,
+                            child: Text(unit),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (value) => _onLineUnitChanged(line, value),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextFormField(
+                    initialValue: '1',
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'الكمية',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (text) {
+                      setState(() {
+                        line.qty = double.tryParse(text.trim()) ?? 0;
+                      });
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: line.priceController,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'سعر الوحدة',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (text) {
+                      setState(() {
+                        line.unitPriceMinor = Money.toMinor(
+                          double.tryParse(text.trim()) ?? 0,
+                        );
+                      });
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                MoneyText(
+                  minor: line.lineTotalMinor,
+                  currency: _currency,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
