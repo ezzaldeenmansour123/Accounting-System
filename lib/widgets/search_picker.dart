@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'data_helpers.dart';
+import '../core/theme.dart';
 
 /// حوار اختيار قابل للبحث — بديل القوائم المنسدلة التي كانت تحمل كل
 /// الصفوف دفعة واحدة (آلاف الأصناف/العملاء = تجميد عند الفتح).
@@ -134,7 +135,7 @@ class _SearchPickerDialogState extends State<_SearchPickerDialog> {
               ),
               onChanged: _onQueryChanged,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.card),
             if (_searching) const LinearProgressIndicator(),
             Expanded(
               child: _results.isEmpty && _searched && !_searching

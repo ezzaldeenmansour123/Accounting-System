@@ -4,6 +4,7 @@ import '../core/accounting_service.dart';
 import 'amount_field.dart';
 import 'data_helpers.dart';
 import 'search_picker.dart';
+import '../core/theme.dart';
 
 /// Manual return entry: item, unit, quantity and price.
 ///
@@ -158,7 +159,7 @@ class _ReturnDialogState extends State<ReturnDialog> {
                 ),
               ),
             ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.card),
                   DropdownButtonFormField<String>(
                     initialValue: _unit,
                     decoration: const InputDecoration(
@@ -177,7 +178,7 @@ class _ReturnDialogState extends State<ReturnDialog> {
                         .toList(),
                     onChanged: (value) => setState(() => _unit = value),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.card),
                   TextFormField(
                     initialValue: '1',
                     keyboardType: const TextInputType.numberWithOptions(
@@ -191,7 +192,7 @@ class _ReturnDialogState extends State<ReturnDialog> {
                       _qty = double.tryParse(text.trim()) ?? 0;
                     },
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: AppSpacing.card),
                   AmountField(
                     key: ValueKey('return-price-$_itemId-$_unit'),
                     label: 'سعر الوحدة',

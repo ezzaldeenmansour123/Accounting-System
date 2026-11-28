@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/accounting_service.dart';
 import '../core/money.dart';
@@ -7,6 +8,7 @@ import 'data_helpers.dart';
 import 'empty_state.dart';
 import 'money_text.dart';
 import 'search_picker.dart';
+import '../core/theme.dart';
 
 /// Data collected by [InvoiceForm] and handed to the caller, which
 /// performs the real service call and returns its [InvoiceResult].
@@ -118,6 +120,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
   double _rate = 1;
   final List<_LineDraft> _lines = [];
   int _discountMinor = 0;
+  double _taxRate = 0;
   int _paidMinor = 0;
   int _transportMinor = 0;
   String? _batchExpiryDate;
@@ -153,6 +156,12 @@ class _InvoiceFormState extends State<InvoiceForm> {
       // السجلات. المستودعات قليلة بطبيعتها فتُحمَّل كاملة.
       final warehouses = await widget.service.listWarehouses();
       final base = await widget.service.getBaseCurrency();
+      double taxRate = 0;
+      try {
+        taxRate = await widget.service.getTaxRate();
+      } catch (_) {
+        taxRate = 0;
+      }
       final baseCurrency = base.toString();
       final rate = await _rateFor(_currency, baseCurrency);
       List<Map<String, Object?>> cashAccounts = [];
@@ -166,6 +175,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
       }
       setState(() {
         _warehouses = warehouses;
+        _taxRate = taxRate;
         _baseCurrency = baseCurrency;
         _currency = baseCurrency;
         _rate = rate;
@@ -417,6 +427,11 @@ class _InvoiceFormState extends State<InvoiceForm> {
   int get _grandTotalMinor =>
       _linesTotalMinor - _discountMinor + _transportMinor;
 
+  /// مبلغ الضريبة التقديري للعرض فقط — الخدمة هي التي تحسب
+  /// الضريبة الفعلية عند إنشاء الفاتورة؛ هذا السطر لا يغيّر المنطق.
+  int get _taxMinor =>
+      ((_linesTotalMinor - _discountMinor) * _taxRate / 100).round();
+
   Future<void> _pickDueDate() async {
     final now = DateTime.now();
     final picked = await showDatePicker(
@@ -597,7 +612,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(_loadError!),
-              const SizedBox(height: 12),
+              const SizedBox(height: AppSpacing.card),
               FilledButton(
                 onPressed: _load,
                 child: const Text('إعادة المحاولة'),
@@ -626,10 +641,26 @@ class _InvoiceFormState extends State<InvoiceForm> {
       appBar: AppBar(
         title: Text(widget.isPurchase ? 'فاتورة شراء جديدة' : 'فاتورة بيع جديدة'),
       ),
-      body: Form(
+      body: Shortcuts(
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.keyS, control: true):
+              _SaveIntent(),
+        },
+        child: Actions(
+          actions: <Type, Action<Intent>>{
+            _SaveIntent: CallbackAction<_SaveIntent>(
+              onInvoke: (intent) {
+                if (!_saving) {
+                  _save();
+                }
+                return null;
+              },
+            ),
+          },
+          child: Form(
         key: _formKey,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(AppSpacing.page),
           children: [
             InkWell(
               onTap: _pickParty,
@@ -649,7 +680,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.card),
             DropdownButtonFormField<int>(
               initialValue: _warehouseId,
               decoration: const InputDecoration(
@@ -664,7 +695,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
               }).toList(),
               onChanged: (value) => setState(() => _warehouseId = value),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.card),
             Row(
               children: [
                 Expanded(
@@ -682,7 +713,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
                     onChanged: _onCurrencyChanged,
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: AppSpacing.card),
                 Expanded(
                   child: TextFormField(
                     controller: _rateController,
@@ -701,7 +732,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
               ],
             ),
             if (widget.isPurchase) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: AppSpacing.card),
               Row(
                 children: [
                   Expanded(
@@ -739,7 +770,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: AppSpacing.gap),
             if (_lines.isEmpty)
               const EmptyState(
                 message: 'لا توجد سطور بعد',
@@ -753,13 +784,13 @@ class _InvoiceFormState extends State<InvoiceForm> {
               onMinorChanged: (value) =>
                   setState(() => _discountMinor = value),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.card),
             AmountField(
               label: 'المبلغ المدفوع',
               onMinorChanged: (value) => setState(() => _paidMinor = value),
             ),
             if (_paidMinor > 0) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: AppSpacing.card),
               InkWell(
                 onTap: _pickCashAccount,
                 borderRadius: BorderRadius.circular(4),
@@ -778,7 +809,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
               ),
             ],
             if (_partyId != null) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: AppSpacing.card),
               Row(
                 children: [
                   Expanded(
@@ -800,13 +831,13 @@ class _InvoiceFormState extends State<InvoiceForm> {
                 ],
               ),
             ],
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.card),
             AmountField(
               label: 'تكلفة النقل',
               onMinorChanged: (value) =>
                   setState(() => _transportMinor = value),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.card),
             TextFormField(
               controller: _notesController,
               decoration: const InputDecoration(
@@ -818,7 +849,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
             const SizedBox(height: 20),
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(AppSpacing.page),
                 child: Column(
                   children: [
                     Row(
@@ -831,7 +862,18 @@ class _InvoiceFormState extends State<InvoiceForm> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: AppSpacing.gap),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('الضريبة (${_taxRate.toString()}%)'),
+                        MoneyText(
+                          minor: _taxMinor,
+                          currency: _currency,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.gap),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -850,7 +892,13 @@ class _InvoiceFormState extends State<InvoiceForm> {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: AppSpacing.gap),
+            const Text(
+              'Ctrl+S للحفظ — Tab للتنقل بين الحقول',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppColors.muted),
+            ),
+            const SizedBox(height: AppSpacing.page),
             FilledButton(
               onPressed: _saving ? null : _save,
               child: _saving
@@ -863,6 +911,8 @@ class _InvoiceFormState extends State<InvoiceForm> {
             ),
           ],
         ),
+          ),
+        ),
       ),
     );
   }
@@ -871,7 +921,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(AppSpacing.card),
         child: Column(
           children: [
             Row(
@@ -900,7 +950,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: AppSpacing.gap),
             Row(
               children: [
                 Expanded(
@@ -924,7 +974,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
                     onChanged: (value) => _onLineUnitChanged(line, value),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: AppSpacing.gap),
                 Expanded(
                   child: TextFormField(
                     initialValue: '1',
@@ -944,7 +994,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: AppSpacing.gap),
             Row(
               children: [
                 Expanded(
@@ -966,7 +1016,7 @@ class _InvoiceFormState extends State<InvoiceForm> {
                     },
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: AppSpacing.gap),
                 MoneyText(
                   minor: line.lineTotalMinor,
                   currency: _currency,
@@ -979,4 +1029,9 @@ class _InvoiceFormState extends State<InvoiceForm> {
       ),
     );
   }
+}
+
+/// نية الحفظ بلوحة المفاتيح (Ctrl+S) في نموذج الفاتورة.
+class _SaveIntent extends Intent {
+  const _SaveIntent();
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/theme.dart';
 
 /// Standard empty state used everywhere instead of invented data.
 class EmptyState extends StatelessWidget {
@@ -17,7 +18,7 @@ class EmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(AppSpacing.section),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -26,14 +27,14 @@ class EmptyState extends StatelessWidget {
               size: 48,
               color: Theme.of(context).colorScheme.primary,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.card),
             Text(
               message,
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyLarge,
             ),
             if (action != null) ...[
-              const SizedBox(height: 16),
+              const SizedBox(height: AppSpacing.page),
               action!,
             ],
           ],
