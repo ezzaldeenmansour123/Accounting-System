@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launch background: deep petrol teal (accounting identity). -->
+    <color name="launch_background">#0F5257</color>
+    <!-- Adaptive-icon background: deep petrol teal; the foreground is
+         the white ledger-bars glyph (generated, see tools/). -->
+    <color name="ic_launcher_background">#0F5257</color>
+</resources>
