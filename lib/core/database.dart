@@ -1,0 +1,316 @@
+// قاعدة البيانات — SQLite عبر sqflite_common_ffi لتعمل بنفس الكود على
+// أندرويد وWindows وفي اختبارات flutter test.
+// لا تُحرَّر الأرصدة أو المخزون يدوياً أبداً: الرصيد يُحسب من الفواتير
+// والمدفوعات، والمخزون يُحسب من حركات المخزون (stock_moves).
+
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+/// تاريخ اليوم بصيغة yyyy-MM-dd (كل التواريخ تُخزَّن بهذه الصيغة).
+String todayIsoString() {
+  final DateTime now = DateTime.now();
+  final String month = now.month.toString().padLeft(2, '0');
+  final String day = now.day.toString().padLeft(2, '0');
+  return '${now.year}-$month-$day';
+}
+
+/// تاريخ بعد [days] يوماً من اليوم بصيغة yyyy-MM-dd.
+String daysFromTodayIsoString(int days) {
+  final DateTime date = DateTime.now().add(Duration(days: days));
+  final String month = date.month.toString().padLeft(2, '0');
+  final String day = date.day.toString().padLeft(2, '0');
+  return '${date.year}-$month-$day';
+}
+
+/// قاعدة بيانات التطبيق (مخطط الإصدار 1).
+class AppDatabase {
+  static const int schemaVersion = 1;
+
+  static const String fileName = 'accounting.db';
+
+  Database? _db;
+  String? _path;
+  bool _ffiInitialized = false;
+
+  /// قاعدة البيانات المفتوحة؛ ترمي [StateError] إن لم تكن مفتوحة.
+  Database get db {
+    final Database? database = _db;
+    if (database == null) {
+      throw StateError('Database is not open. Call open() first.');
+    }
+    return database;
+  }
+
+  /// هل قاعدة البيانات مفتوحة حالياً.
+  bool get isOpen => _db != null;
+
+  /// مسار ملف قاعدة البيانات الحالي (':memory:' لقواعد الذاكرة).
+  String? get path => _path;
+
+  /// فتح قاعدة البيانات. إن لم يُعطَ [path] يُستخدم ملف
+  /// accounting.db في مجلد مستندات التطبيق. تمرير ':memory:' يفتح
+  /// قاعدة في الذاكرة (للاختبارات).
+  Future<Database> open({String? path}) async {
+    if (!_ffiInitialized) {
+      sqfliteFfiInit();
+      _ffiInitialized = true;
+    }
+    final String resolved;
+    if (path != null) {
+      resolved = path;
+    } else {
+      final dir = await getApplicationDocumentsDirectory();
+      resolved = p.join(dir.path, fileName);
+    }
+    _path = resolved;
+    _db = await databaseFactoryFfi.openDatabase(
+      resolved,
+      options: OpenDatabaseOptions(
+        version: schemaVersion,
+        onCreate: _onCreate,
+      ),
+    );
+    return _db!;
+  }
+
+  /// إغلاق قاعدة البيانات.
+  Future<void> close() async {
+    await _db?.close();
+    _db = null;
+  }
+
+  Future<void> _onCreate(Database db, int version) async {
+    await db.execute(
+      'CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)',
+    );
+    await db.execute(
+      'CREATE TABLE branches(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'name TEXT NOT NULL, is_main INTEGER NOT NULL DEFAULT 0)',
+    );
+    await db.execute(
+      'CREATE TABLE warehouses(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'branch_id INTEGER NOT NULL, name TEXT NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'name TEXT NOT NULL, role TEXT NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE roles(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'name TEXT NOT NULL, permissions TEXT NOT NULL DEFAULT \'\')',
+    );
+    await db.execute(
+      'CREATE TABLE currencies(code TEXT PRIMARY KEY, '
+      'name_ar TEXT NOT NULL, is_base INTEGER NOT NULL DEFAULT 0)',
+    );
+    await db.execute(
+      'CREATE TABLE exchange_rates(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'currency TEXT NOT NULL, rate_to_base REAL NOT NULL, '
+      'date TEXT NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'name TEXT NOT NULL, barcode TEXT, category TEXT NOT NULL, '
+      'base_unit TEXT NOT NULL, min_stock REAL NOT NULL DEFAULT 0, '
+      'has_expiry INTEGER NOT NULL DEFAULT 0)',
+    );
+    await db.execute(
+      'CREATE TABLE item_units(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'item_id INTEGER NOT NULL, unit TEXT NOT NULL, '
+      'factor_to_base REAL NOT NULL, buy_price_minor INTEGER NOT NULL, '
+      'sell_price_minor INTEGER NOT NULL, UNIQUE(item_id, unit))',
+    );
+    await db.execute(
+      'CREATE TABLE item_batches(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'item_id INTEGER NOT NULL, warehouse_id INTEGER NOT NULL, '
+      'expiry_date TEXT, qty_base REAL NOT NULL, '
+      'cost_minor_per_base INTEGER NOT NULL DEFAULT 0, '
+      'created_at TEXT NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE stock_moves(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'item_id INTEGER NOT NULL, batch_id INTEGER, '
+      'warehouse_id INTEGER NOT NULL, type TEXT NOT NULL, '
+      'qty_base REAL NOT NULL, ref_type TEXT NOT NULL, '
+      'ref_id INTEGER NOT NULL, date TEXT NOT NULL, '
+      'cost_minor_per_base INTEGER NOT NULL DEFAULT 0)',
+    );
+    await db.execute(
+      'CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'name TEXT NOT NULL, phone TEXT, address TEXT, '
+      'credit_limit_minor INTEGER NOT NULL DEFAULT 0)',
+    );
+    await db.execute(
+      'CREATE TABLE suppliers(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'name TEXT NOT NULL, phone TEXT, address TEXT)',
+    );
+    await db.execute(
+      'CREATE TABLE sales_invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'customer_id INTEGER, warehouse_id INTEGER NOT NULL, '
+      'date TEXT NOT NULL, currency TEXT NOT NULL, '
+      'exchange_rate REAL NOT NULL, subtotal_minor INTEGER NOT NULL, '
+      'discount_minor INTEGER NOT NULL DEFAULT 0, '
+      'transport_minor INTEGER NOT NULL DEFAULT 0, '
+      'total_minor INTEGER NOT NULL, paid_minor INTEGER NOT NULL DEFAULT 0, '
+      'status TEXT NOT NULL DEFAULT \'approved\')',
+    );
+    await db.execute(
+      'CREATE TABLE sales_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'invoice_id INTEGER NOT NULL, item_id INTEGER NOT NULL, '
+      'batch_id INTEGER, unit TEXT NOT NULL, qty REAL NOT NULL, '
+      'qty_base REAL NOT NULL, unit_price_minor INTEGER NOT NULL, '
+      'line_total_minor INTEGER NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE sales_returns(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'invoice_id INTEGER NOT NULL, warehouse_id INTEGER NOT NULL, '
+      'date TEXT NOT NULL, total_minor INTEGER NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE sales_return_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'return_id INTEGER NOT NULL, item_id INTEGER NOT NULL, '
+      'batch_id INTEGER, unit TEXT NOT NULL, qty REAL NOT NULL, '
+      'qty_base REAL NOT NULL, unit_price_minor INTEGER NOT NULL, '
+      'line_total_minor INTEGER NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE purchase_invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'supplier_id INTEGER, warehouse_id INTEGER NOT NULL, '
+      'date TEXT NOT NULL, currency TEXT NOT NULL, '
+      'exchange_rate REAL NOT NULL, subtotal_minor INTEGER NOT NULL, '
+      'discount_minor INTEGER NOT NULL DEFAULT 0, '
+      'transport_minor INTEGER NOT NULL DEFAULT 0, '
+      'total_minor INTEGER NOT NULL, paid_minor INTEGER NOT NULL DEFAULT 0, '
+      'status TEXT NOT NULL DEFAULT \'approved\')',
+    );
+    await db.execute(
+      'CREATE TABLE purchase_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'invoice_id INTEGER NOT NULL, item_id INTEGER NOT NULL, '
+      'batch_id INTEGER, unit TEXT NOT NULL, qty REAL NOT NULL, '
+      'qty_base REAL NOT NULL, unit_price_minor INTEGER NOT NULL, '
+      'line_total_minor INTEGER NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE purchase_returns(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'invoice_id INTEGER NOT NULL, warehouse_id INTEGER NOT NULL, '
+      'date TEXT NOT NULL, total_minor INTEGER NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE purchase_return_lines('
+      'id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'return_id INTEGER NOT NULL, item_id INTEGER NOT NULL, '
+      'batch_id INTEGER, unit TEXT NOT NULL, qty REAL NOT NULL, '
+      'qty_base REAL NOT NULL, unit_price_minor INTEGER NOT NULL, '
+      'line_total_minor INTEGER NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE payments(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'party_type TEXT NOT NULL, party_id INTEGER NOT NULL, '
+      'date TEXT NOT NULL, amount_minor INTEGER NOT NULL, '
+      'currency TEXT NOT NULL, exchange_rate REAL NOT NULL, '
+      'method TEXT NOT NULL DEFAULT \'نقد\', ref_invoice_id INTEGER)',
+    );
+    await db.execute(
+      'CREATE TABLE transfers(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'from_warehouse_id INTEGER NOT NULL, to_warehouse_id INTEGER NOT NULL, '
+      'item_id INTEGER NOT NULL, batch_id INTEGER, '
+      'qty_base REAL NOT NULL, date TEXT NOT NULL, '
+      'transport_minor INTEGER NOT NULL DEFAULT 0, notes TEXT)',
+    );
+    await db.execute(
+      'CREATE TABLE expenses(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'category TEXT NOT NULL, date TEXT NOT NULL, '
+      'amount_minor INTEGER NOT NULL, currency TEXT NOT NULL, '
+      'exchange_rate REAL NOT NULL, notes TEXT)',
+    );
+    await db.execute(
+      'CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'actor TEXT NOT NULL DEFAULT \'admin\', action TEXT NOT NULL, '
+      'entity TEXT NOT NULL, entity_id INTEGER NOT NULL, details TEXT, '
+      'created_at TEXT NOT NULL)',
+    );
+
+    // عرض (VIEW) وليس جدولاً، حتى لا ينحرف أبداً عن دفتر حركات المخزون:
+    // رصيد أي صنف في أي مستودع هو مجموع حركاته.
+    await db.execute(
+      'CREATE VIEW stock_levels AS '
+      'SELECT item_id, warehouse_id, COALESCE(SUM(qty_base), 0) AS qty_base '
+      'FROM stock_moves GROUP BY item_id, warehouse_id',
+    );
+
+    await db.execute(
+      'CREATE INDEX idx_stock_moves_item_warehouse '
+      'ON stock_moves(item_id, warehouse_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_sales_lines_invoice ON sales_lines(invoice_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_purchase_lines_invoice '
+      'ON purchase_lines(invoice_id)',
+    );
+
+    await _seed(db);
+  }
+
+  Future<void> _seed(Database db) async {
+    final String today = todayIsoString();
+    await db.insert('branches', <String, Object?>{
+      'name': 'الفرع الرئيسي',
+      'is_main': 1,
+    });
+    await db.insert('warehouses', <String, Object?>{
+      'branch_id': 1,
+      'name': 'المستودع الرئيسي',
+    });
+    await db.insert('users', <String, Object?>{
+      'name': 'admin',
+      'role': 'admin',
+    });
+    await db.insert('currencies', <String, Object?>{
+      'code': 'SAR',
+      'name_ar': 'ريال سعودي',
+      'is_base': 1,
+    });
+    await db.insert('currencies', <String, Object?>{
+      'code': 'YER',
+      'name_ar': 'ريال يمني',
+      'is_base': 0,
+    });
+    await db.insert('currencies', <String, Object?>{
+      'code': 'USD',
+      'name_ar': 'دولار أمريكي',
+      'is_base': 0,
+    });
+    // أسعار صرف أولية افتراضية — يجب على المستخدم التحقق منها في
+    // الإعدادات (rates_verified = '0' حتى يفعل).
+    await db.insert('exchange_rates', <String, Object?>{
+      'currency': 'SAR',
+      'rate_to_base': 1.0,
+      'date': today,
+    });
+    await db.insert('exchange_rates', <String, Object?>{
+      'currency': 'USD',
+      'rate_to_base': 3.75,
+      'date': today,
+    });
+    await db.insert('exchange_rates', <String, Object?>{
+      'currency': 'YER',
+      'rate_to_base': 0.0099,
+      'date': today,
+    });
+    await db.insert('settings', <String, Object?>{
+      'key': 'base_currency',
+      'value': 'SAR',
+    });
+    await db.insert('settings', <String, Object?>{
+      'key': 'company_name',
+      'value': '',
+    });
+    await db.insert('settings', <String, Object?>{
+      'key': 'rates_verified',
+      'value': '0',
+    });
+  }
+}
