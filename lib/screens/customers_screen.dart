@@ -1,0 +1,516 @@
+import 'package:flutter/material.dart';
+
+import '../core/accounting_service.dart';
+import '../core/money.dart';
+import '../widgets/amount_field.dart';
+import '../widgets/data_helpers.dart';
+import '../widgets/empty_state.dart';
+import '../widgets/money_text.dart';
+
+/// Customers: list with balances, add form, detail with statement
+/// and a payment recording form.
+class CustomersScreen extends StatefulWidget {
+  const CustomersScreen({super.key, required this.service});
+
+  final AccountingService service;
+
+  @override
+  State<CustomersScreen> createState() => _CustomersScreenState();
+}
+
+class _CustomersScreenState extends State<CustomersScreen> {
+  bool _loading = true;
+  String? _error;
+  List<Map<String, Object?>> _customers = [];
+  final Map<int, int> _balances = {};
+  String _baseCurrency = 'SAR';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final customers = await widget.service.listCustomers();
+      final base = await widget.service.getBaseCurrency();
+      final balances = <int, int>{};
+      for (final customer in customers) {
+        final id = rowId(customer);
+        if (id != null) {
+          balances[id] = await widget.service.customerBalanceMinor(id);
+        }
+      }
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _customers = customers;
+        _balances.clear();
+        _balances.addAll(balances);
+        _baseCurrency = base.toString();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  Future<void> _showAddDialog() async {
+    final nameController = TextEditingController();
+    final phoneController = TextEditingController();
+    final addressController = TextEditingController();
+    var creditLimitMinor = 0;
+    final formKey = GlobalKey<FormState>();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('عميل جديد'),
+        content: Form(
+          key: formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: nameController,
+                  decoration: const InputDecoration(
+                    labelText: 'الاسم',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (value) =>
+                      value == null || value.trim().isEmpty
+                          ? 'أدخل الاسم'
+                          : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'الهاتف (اختياري)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: addressController,
+                  decoration: const InputDecoration(
+                    labelText: 'العنوان (اختياري)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                AmountField(
+                  label: 'حد الائتمان',
+                  onMinorChanged: (value) => creditLimitMinor = value,
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (formKey.currentState!.validate()) {
+                Navigator.of(context).pop(true);
+              }
+            },
+            child: const Text('حفظ'),
+          ),
+        ],
+      ),
+    );
+    final name = nameController.text.trim();
+    final phone = phoneController.text.trim();
+    final address = addressController.text.trim();
+    nameController.dispose();
+    phoneController.dispose();
+    addressController.dispose();
+    if (saved != true) {
+      return;
+    }
+    try {
+      await widget.service.createCustomer(
+        name: name,
+        phone: phone.isEmpty ? null : phone,
+        address: address.isEmpty ? null : address,
+        creditLimitMinor: creditLimitMinor,
+      );
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
+  Future<void> _openDetail(Map<String, Object?> customer) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => _CustomerDetailPage(
+          service: widget.service,
+          customer: customer,
+        ),
+      ),
+    );
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('العملاء')),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _showAddDialog,
+        icon: const Icon(Icons.add),
+        label: const Text('عميل جديد'),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_error!),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: _load,
+                        child: const Text('إعادة المحاولة'),
+                      ),
+                    ],
+                  ),
+                )
+              : _customers.isEmpty
+                  ? const EmptyState(message: 'لا توجد بيانات بعد')
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView.builder(
+                        itemCount: _customers.length,
+                        itemBuilder: (context, index) {
+                          final customer = _customers[index];
+                          final id = rowId(customer);
+                          final balance = id == null
+                              ? 0
+                              : (_balances[id] ?? 0);
+                          return ListTile(
+                            leading: const Icon(Icons.person_outlined),
+                            title: Text(rowStr(customer, ['name'])),
+                            subtitle: Text(
+                              rowStr(customer, ['phone'], 'بدون هاتف'),
+                            ),
+                            trailing: MoneyText(
+                              minor: balance,
+                              currency: _baseCurrency,
+                              style: TextStyle(
+                                color: balance > 0
+                                    ? Colors.red
+                                    : Theme.of(context)
+                                        .colorScheme
+                                        .primary,
+                              ),
+                            ),
+                            onTap: () => _openDetail(customer),
+                          );
+                        },
+                      ),
+                    ),
+    );
+  }
+}
+
+class _CustomerDetailPage extends StatefulWidget {
+  const _CustomerDetailPage({required this.service, required this.customer});
+
+  final AccountingService service;
+  final Map<String, Object?> customer;
+
+  @override
+  State<_CustomerDetailPage> createState() => _CustomerDetailPageState();
+}
+
+class _CustomerDetailPageState extends State<_CustomerDetailPage> {
+  bool _loading = true;
+  String? _error;
+  List<Map<String, Object?>> _statement = [];
+  int _balance = 0;
+  String _baseCurrency = 'SAR';
+
+  int get _customerId => rowId(widget.customer) ?? 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final statement =
+          await widget.service.customerStatement(_customerId);
+      final balance =
+          await widget.service.customerBalanceMinor(_customerId);
+      final base = await widget.service.getBaseCurrency();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _statement = statement;
+        _balance = balance;
+        _baseCurrency = base.toString();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  Future<void> _showPaymentDialog() async {
+    var amountMinor = 0;
+    var currency = _baseCurrency;
+    var rate = 1.0;
+    var method = 'نقد';
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('تسجيل دفعة'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AmountField(
+                  label: 'المبلغ',
+                  onMinorChanged: (value) => amountMinor = value,
+                  validator: (value) {
+                    final parsed = double.tryParse(value ?? '');
+                    if (parsed == null || parsed <= 0) {
+                      return 'أدخل مبلغاً أكبر من صفر';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: currency,
+                  decoration: const InputDecoration(
+                    labelText: 'العملة',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'SAR', child: Text('SAR')),
+                    DropdownMenuItem(value: 'YER', child: Text('YER')),
+                    DropdownMenuItem(value: 'USD', child: Text('USD')),
+                  ],
+                  onChanged: (value) async {
+                    if (value == null) {
+                      return;
+                    }
+                    var newRate = 1.0;
+                    if (value != _baseCurrency) {
+                      final fetched = await widget.service
+                          .getExchangeRate(value);
+                      newRate = fetched;
+                    }
+                    setDialogState(() {
+                      currency = value;
+                      rate = newRate;
+                    });
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: method,
+                  decoration: const InputDecoration(
+                    labelText: 'طريقة الدفع',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'نقد', child: Text('نقد')),
+                    DropdownMenuItem(
+                      value: 'تحويل',
+                      child: Text('تحويل'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setDialogState(() => method = value);
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (amountMinor <= 0) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('أدخل مبلغاً أكبر من صفر'),
+                    ),
+                  );
+                  return;
+                }
+                Navigator.of(context).pop(true);
+              },
+              child: const Text('حفظ'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) {
+      return;
+    }
+    try {
+      await widget.service.recordPayment(
+        partyType: 'customer',
+        partyId: _customerId,
+        amountMinor: amountMinor,
+        currency: currency,
+        exchangeRate: rate,
+        method: method,
+      );
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = rowStr(widget.customer, ['name']);
+    return Scaffold(
+      appBar: AppBar(title: Text(name)),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _showPaymentDialog,
+        icon: const Icon(Icons.payments_outlined),
+        label: const Text('تسجيل دفعة'),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(child: Text(_error!))
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'الهاتف: ${rowStr(widget.customer, ['phone'], 'بدون هاتف')}',
+                              ),
+                              Text(
+                                'العنوان: ${rowStr(widget.customer, ['address'], 'بدون عنوان')}',
+                              ),
+                              Text(
+                                'حد الائتمان: ${rowInt(widget.customer, ['credit_limit_minor', 'credit_limit'])}',
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text(
+                                    'الرصيد المستحق',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  MoneyText(
+                                    minor: _balance,
+                                    currency: _baseCurrency,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      Text(
+                        'كشف الحساب',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      if (_statement.isEmpty)
+                        const EmptyState(message: 'لا توجد بيانات بعد')
+                      else
+                        ..._statement.map(
+                          (row) => ListTile(
+                            title: Text(
+                              rowStr(row, [
+                                'description',
+                                'type',
+                                'notes',
+                                'ref_type',
+                              ], 'حركة'),
+                            ),
+                            subtitle: Text(
+                              '${rowStr(row, ['date', 'created_at'])} — الرصيد: ${Money.format(rowInt(row, ['balance_base_minor']), _baseCurrency)}',
+                            ),
+                            trailing: MoneyText(
+                              minor: rowInt(row, [
+                                'amount_base_minor',
+                                'amount_minor',
+                                'amount',
+                              ]),
+                              currency: rowStr(
+                                row,
+                                ['currency'],
+                                _baseCurrency,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+    );
+  }
+}
