@@ -47,7 +47,10 @@ jobs:
 
   build-windows:
     needs: analyze-test
-    runs-on: windows-latest
+    # windows-2022: windows-latest (2025) has no VS 2019 and Flutter 3.35.7
+    # invokes CMake with the "Visual Studio 16 2019" generator, which then
+    # fails with "could not find any instance of Visual Studio" (run #29).
+    runs-on: windows-2022
     steps:
       - name: Checkout
         uses: actions/checkout@v4
