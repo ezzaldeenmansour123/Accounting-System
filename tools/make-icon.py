@@ -7,6 +7,7 @@
 Requires Pillow: pip install pillow
 """
 from PIL import Image, ImageDraw
+import os
 
 TEAL = (15, 82, 87, 255)
 WHITE = (255, 255, 255, 255)
@@ -42,6 +43,9 @@ for name, size in [
     ("xxhdpi", 144),
     ("xxxhdpi", 192),
 ]:
+    # The mipmap-* dirs are empty in a fresh git checkout (git does not
+    # track empty dirs and the PNGs are generated, not committed).
+    os.makedirs(f"android/app/src/main/res/mipmap-{name}", exist_ok=True)
     im = Image.new("RGBA", (size, size), TEAL)
     glyph(ImageDraw.Draw(im), size)
     im.save(f"android/app/src/main/res/mipmap-{name}/ic_launcher.png")
@@ -53,6 +57,7 @@ for name, size in [
 
 im = Image.new("RGBA", (256, 256), TEAL)
 glyph(ImageDraw.Draw(im), 256)
+os.makedirs("windows/runner/resources", exist_ok=True)
 im.save(
     "windows/runner/resources/app_icon.ico",
     format="ICO",
