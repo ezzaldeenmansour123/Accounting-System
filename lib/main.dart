@@ -6,8 +6,14 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'core/accounting_service.dart';
 import 'core/database.dart';
+import 'core/permissions.dart';
+import 'screens/aging_screen.dart';
+import 'screens/cash_screen.dart';
+import 'screens/cheques_screen.dart';
+import 'screens/collections_screen.dart';
 import 'screens/customers_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/login_screen.dart';
 import 'screens/purchase_screen.dart';
 import 'screens/sales_screen.dart';
 import 'screens/settings_screen.dart';
@@ -43,6 +49,7 @@ class AccountingApp extends StatefulWidget {
 
 class _AccountingAppState extends State<AccountingApp> {
   late AccountingService _service;
+  bool _loggedIn = false;
 
   @override
   void initState() {
@@ -53,6 +60,9 @@ class _AccountingAppState extends State<AccountingApp> {
   void _rebuildService() {
     setState(() {
       _service = AccountingService(widget.database);
+      // A backup restore may replace users/PINs, so force a fresh login.
+      appSession.logout();
+      _loggedIn = false;
     });
   }
 
@@ -71,11 +81,20 @@ class _AccountingAppState extends State<AccountingApp> {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
         useMaterial3: true,
       ),
-      home: HomeShell(
-        service: _service,
-        database: widget.database,
-        onDatabaseChanged: _rebuildService,
-      ),
+      home: _loggedIn
+          ? HomeShell(
+              service: _service,
+              database: widget.database,
+              onDatabaseChanged: _rebuildService,
+            )
+          : LoginScreen(
+              service: _service,
+              onLoggedIn: () {
+                setState(() {
+                  _loggedIn = true;
+                });
+              },
+            ),
     );
   }
 }
@@ -95,11 +114,21 @@ const List<_Tab> _tabs = [
   _Tab(label: 'العملاء', icon: Icons.people_outlined),
   _Tab(label: 'الموردون', icon: Icons.store_outlined),
   _Tab(label: 'التحويلات', icon: Icons.swap_horiz),
+  _Tab(label: 'الصندوق', icon: Icons.account_balance_wallet_outlined),
+  _Tab(label: 'الشيكات', icon: Icons.receipt_long_outlined),
+  _Tab(label: 'التحصيل', icon: Icons.payments_outlined),
+  _Tab(label: 'الأعمار', icon: Icons.schedule_outlined),
   _Tab(label: 'الإعدادات', icon: Icons.settings_outlined),
 ];
 
+/// One navigation entry: tab + screen + the permission that gates it
+/// (null = always visible).
+typedef _NavEntry = ({_Tab tab, Widget screen, String? permission});
+
 /// Adaptive home shell: a navigation rail on wide screens
 /// (>= 900 px) and a bottom navigation bar on narrow screens.
+/// Only the tabs the logged-in user may see are built, so tab and
+/// screen indices always stay in sync.
 class HomeShell extends StatefulWidget {
   const HomeShell({
     super.key,
@@ -119,23 +148,85 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
 
-  List<Widget> get _screens => [
-        HomeScreen(service: widget.service),
-        SalesScreen(service: widget.service),
-        PurchaseScreen(service: widget.service),
-        StockScreen(service: widget.service),
-        CustomersScreen(service: widget.service),
-        SuppliersScreen(service: widget.service),
-        TransfersScreen(service: widget.service),
-        SettingsScreen(
-          service: widget.service,
-          database: widget.database,
-          onDatabaseChanged: widget.onDatabaseChanged,
+  List<_NavEntry> get _allEntries => [
+        (
+          tab: _tabs[0],
+          screen: HomeScreen(service: widget.service),
+          permission: null,
+        ),
+        (
+          tab: _tabs[1],
+          screen: SalesScreen(service: widget.service),
+          permission: 'sales.view',
+        ),
+        (
+          tab: _tabs[2],
+          screen: PurchaseScreen(service: widget.service),
+          permission: 'purchases.view',
+        ),
+        (
+          tab: _tabs[3],
+          screen: StockScreen(service: widget.service),
+          permission: 'stock.view',
+        ),
+        (
+          tab: _tabs[4],
+          screen: CustomersScreen(service: widget.service),
+          permission: 'customers.view',
+        ),
+        (
+          tab: _tabs[5],
+          screen: SuppliersScreen(service: widget.service),
+          permission: 'suppliers.view',
+        ),
+        (
+          tab: _tabs[6],
+          screen: TransfersScreen(service: widget.service),
+          permission: 'stock.transfer',
+        ),
+        (
+          tab: _tabs[7],
+          screen: CashScreen(service: widget.service),
+          permission: 'cash.view',
+        ),
+        (
+          tab: _tabs[8],
+          screen: ChequesScreen(service: widget.service),
+          permission: 'cheques.view',
+        ),
+        (
+          tab: _tabs[9],
+          screen: CollectionsScreen(service: widget.service),
+          permission: 'collections.view',
+        ),
+        (
+          tab: _tabs[10],
+          screen: AgingScreen(service: widget.service),
+          permission: 'aging.view',
+        ),
+        (
+          tab: _tabs[11],
+          screen: SettingsScreen(
+            service: widget.service,
+            database: widget.database,
+            onDatabaseChanged: widget.onDatabaseChanged,
+          ),
+          permission: 'settings.manage',
         ),
       ];
 
+  List<_NavEntry> get _visible => _allEntries
+      .where(
+        (entry) =>
+            entry.permission == null ||
+            appSession.can(entry.permission!),
+      )
+      .toList();
+
   @override
   Widget build(BuildContext context) {
+    final visible = _visible;
+    final index = _index.clamp(0, visible.length - 1);
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth >= 900) {
@@ -143,45 +234,45 @@ class _HomeShellState extends State<HomeShell> {
             body: Row(
               children: [
                 NavigationRail(
-                  selectedIndex: _index,
-                  onDestinationSelected: (index) {
+                  selectedIndex: index,
+                  onDestinationSelected: (selected) {
                     setState(() {
-                      _index = index;
+                      _index = selected;
                     });
                   },
                   labelType: NavigationRailLabelType.all,
-                  destinations: _tabs
+                  destinations: visible
                       .map(
-                        (tab) => NavigationRailDestination(
-                          icon: Icon(tab.icon),
-                          label: Text(tab.label),
+                        (entry) => NavigationRailDestination(
+                          icon: Icon(entry.tab.icon),
+                          label: Text(entry.tab.label),
                         ),
                       )
                       .toList(),
                 ),
                 const VerticalDivider(width: 1),
-                Expanded(child: _screens[_index]),
+                Expanded(child: visible[index].screen),
               ],
             ),
           );
         }
         return Scaffold(
-          body: _screens[_index],
+          body: visible[index].screen,
           bottomNavigationBar: BottomNavigationBar(
             type: BottomNavigationBarType.fixed,
-            currentIndex: _index,
+            currentIndex: index,
             selectedFontSize: 11,
             unselectedFontSize: 10,
-            onTap: (index) {
+            onTap: (selected) {
               setState(() {
-                _index = index;
+                _index = selected;
               });
             },
-            items: _tabs
+            items: visible
                 .map(
-                  (tab) => BottomNavigationBarItem(
-                    icon: Icon(tab.icon),
-                    label: tab.label,
+                  (entry) => BottomNavigationBarItem(
+                    icon: Icon(entry.tab.icon),
+                    label: entry.tab.label,
                   ),
                 )
                 .toList(),
