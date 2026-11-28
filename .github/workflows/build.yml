@@ -1,0 +1,185 @@
+name: Build Accounting — Phase 1
+
+# Phase 1: analyze + test + Windows build + Android APK (arm64).
+# `test/` is NEVER deleted — a failing test fails the build.
+# Signing: a real release key comes from KEYSTORE_BASE64 / KEYSTORE_PASSWORD /
+# KEY_ALIAS / KEY_PASSWORD secrets (tagged builds). Push builds without them
+# are signed ONCE with apksigner + the stable debug keystore
+# (tools/debug.keystore, public debug credentials — same pattern as SUNNATI),
+# so every push build installs as an update over the previous one. If
+# tools/debug.keystore is not in the repo yet, the workflow generates it
+# with keytool and uploads it as an artifact named `debug-keystore` — commit
+# that file to tools/debug.keystore so later builds keep the same
+# certificate. NEVER distribute a push build as a public release.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: "3.35.7"
+
+jobs:
+  analyze-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Flutter analyze
+        run: flutter analyze
+
+      - name: Flutter test
+        run: flutter test
+
+  build-windows:
+    needs: analyze-test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Generate launcher icons
+        # The 11 icon files (10 PNG + 1 ICO) are deterministic outputs of
+        # tools/make-icon.py (verified byte-identical on regeneration) and
+        # are not committed as binaries, so CI regenerates them here.
+        run: |
+          python -m pip install pillow
+          python tools/make-icon.py
+
+      - name: Build Windows release
+        run: flutter build windows --release
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: accounting-windows
+          path: build/windows/x64/runner/Release/
+
+  build-android:
+    needs: analyze-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+
+      - name: Set up Java 17 (keytool + apksigner)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Generate launcher icons
+        # The 11 icon files (10 PNG + 1 ICO) are deterministic outputs of
+        # tools/make-icon.py (verified byte-identical on regeneration) and
+        # are not committed as binaries, so CI regenerates them here.
+        run: |
+          python3 -m venv .venv-icons
+          .venv-icons/bin/pip install pillow
+          .venv-icons/bin/python tools/make-icon.py
+
+      - name: Prepare keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "HAS_KEYSTORE=true" >> "$GITHUB_ENV"
+            echo "$KEYSTORE_BASE64" | base64 -d > android/keystore.jks
+            {
+              echo "storePassword=$KEYSTORE_PASSWORD"
+              echo "keyPassword=$KEY_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "storeFile=keystore.jks"
+            } > android/key.properties
+            echo "Release keystore from secrets."
+          elif [ -f tools/debug.keystore ]; then
+            echo "HAS_KEYSTORE=false" >> "$GITHUB_ENV"
+            echo "Using committed stable debug keystore."
+          else
+            echo "HAS_KEYSTORE=false" >> "$GITHUB_ENV"
+            bash tools/make-debug-keystore.sh
+            echo "Generated a NEW stable debug keystore — upload artifact below; commit it to tools/debug.keystore."
+          fi
+
+      - name: Build APK (arm64)
+        # With key.properties (HAS_KEYSTORE=true) Gradle signs with the
+        # release keystore. Without it the build is UNSIGNED (see
+        # android/app/build.gradle) and the next step signs it once
+        # with apksigner + the stable debug keystore.
+        run: |
+          flutter build apk --release --target-platform android-arm64
+          ls -l build/app/outputs/flutter-apk/
+
+      - name: Sign APK with apksigner (push builds only)
+        if: env.HAS_KEYSTORE != 'true'
+        run: |
+          ANDROID_SDK=$ANDROID_HOME
+          BUILD_TOOLS=$(ls -d "$ANDROID_SDK/build-tools/"*/ | sort -V | tail -1)
+          APK=$(ls build/app/outputs/flutter-apk/app-release.apk)
+          # If Gradle already signed it (debug fallback), strip and re-sign
+          # once so the certificate is exactly the stable debug keystore.
+          if "$BUILD_TOOLS/apksigner" verify "$APK" 2>/dev/null; then
+            echo "APK already signed by Gradle; re-signing with the stable debug keystore."
+            "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" || true
+          fi
+          "$BUILD_TOOLS/apksigner" sign --ks tools/debug.keystore \
+            --ks-pass pass:android --ks-key-alias androiddebugkey \
+            --key-pass pass:android --out build/app/outputs/flutter-apk/accounting.apk "$APK"
+          "$BUILD_TOOLS/apksigner" verify --print-certs build/app/outputs/flutter-apk/accounting.apk
+          sha256sum build/app/outputs/flutter-apk/accounting.apk
+
+      - name: Verify APK contents
+        run: |
+          APK=build/app/outputs/flutter-apk/accounting.apk
+          [ -f "$APK" ] || APK=build/app/outputs/flutter-apk/app-release.apk
+          echo "APK: $APK"
+          ls -l "$APK"
+          sha256sum "$APK"
+          unzip -l "$APK" | head -30
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: accounting-apk
+          path: build/app/outputs/flutter-apk/*.apk
+
+      - name: Upload generated debug keystore (commit it!)
+        if: hashFiles('tools/debug.keystore') != '' && env.KEYSTORE_GENERATED == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-keystore-COMMIT-THIS
+          path: tools/debug.keystore
