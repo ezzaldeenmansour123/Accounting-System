@@ -131,6 +131,8 @@ class _SalesScreenState extends State<SalesScreen> {
             paidMinor: data.paidMinor,
             transportCostMinor: data.transportCostMinor,
             notes: data.notes,
+            cashAccountId: data.cashAccountId,
+            dueDate: data.dueDate,
           ),
         ),
       ),

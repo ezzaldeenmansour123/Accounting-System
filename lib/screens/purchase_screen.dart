@@ -132,6 +132,8 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
             transportCostMinor: data.transportCostMinor,
             notes: data.notes,
             batchExpiryDate: data.batchExpiryDate,
+            cashAccountId: data.cashAccountId,
+            dueDate: data.dueDate,
           ),
         ),
       ),

@@ -7,6 +7,8 @@ import 'package:path_provider/path_provider.dart';
 import '../core/accounting_service.dart';
 import '../core/backup.dart';
 import '../core/database.dart';
+import '../core/permissions.dart';
+import 'users_screen.dart';
 
 /// Settings: company name, base currency, exchange rates,
 /// backup export / import, and the About section.
@@ -426,6 +428,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ],
                     ),
                     const SizedBox(height: 24),
+                    if (appSession.can('users.manage')) ...[
+                      Text(
+                        'المستخدمون والصلاحيات',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 12),
+                      ListTile(
+                        leading: const Icon(Icons.manage_accounts_outlined),
+                        title: const Text('المستخدمون والصلاحيات'),
+                        subtitle: const Text('إضافة مستخدمين وتغيير الأدوار'),
+                        trailing: const Icon(Icons.chevron_left),
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (context) => UsersScreen(
+                                service: widget.service,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 24),
+                    ],
                     Text(
                       'حول التطبيق',
                       style: Theme.of(context).textTheme.titleMedium,

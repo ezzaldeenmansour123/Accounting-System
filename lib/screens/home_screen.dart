@@ -25,6 +25,8 @@ class _HomeScreenState extends State<HomeScreen> {
   String _baseCurrency = 'SAR';
   List<Map<String, Object?>> _lowStock = [];
   List<Map<String, Object?>> _expiring = [];
+  int _dueChequesCount = 0;
+  int _dueCollectionsCount = 0;
 
   @override
   void initState() {
@@ -43,6 +45,20 @@ class _HomeScreenState extends State<HomeScreen> {
       final base = await widget.service.getBaseCurrency();
       final lowStock = await widget.service.lowStockItems();
       final expiring = await widget.service.expiringBatches();
+      int dueCheques = 0;
+      int dueCollections = 0;
+      try {
+        dueCheques =
+            (await widget.service.dueCheques(withinDays: 7)).length;
+      } catch (_) {
+        dueCheques = 0;
+      }
+      try {
+        dueCollections =
+            (await widget.service.collectionsDue(daysAhead: 0)).length;
+      } catch (_) {
+        dueCollections = 0;
+      }
       if (!mounted) {
         return;
       }
@@ -52,6 +68,8 @@ class _HomeScreenState extends State<HomeScreen> {
         _baseCurrency = base.toString();
         _lowStock = lowStock;
         _expiring = expiring;
+        _dueChequesCount = dueCheques;
+        _dueCollectionsCount = dueCollections;
         _loading = false;
       });
     } catch (e) {
@@ -111,6 +129,16 @@ class _HomeScreenState extends State<HomeScreen> {
                             minor: _cashMinor,
                             currency: _baseCurrency,
                             icon: Icons.account_balance_wallet_outlined,
+                          ),
+                          _CountCard(
+                            title: 'شيكات تستحق خلال 7 أيام',
+                            count: _dueChequesCount,
+                            icon: Icons.receipt_long_outlined,
+                          ),
+                          _CountCard(
+                            title: 'تحصيلات مستحقة اليوم',
+                            count: _dueCollectionsCount,
+                            icon: Icons.payments_outlined,
                           ),
                         ],
                       ),
@@ -180,6 +208,45 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ),
                 ),
+    );
+  }
+}
+
+class _CountCard extends StatelessWidget {
+  const _CountCard({
+    required this.title,
+    required this.count,
+    required this.icon,
+  });
+
+  final String title;
+  final int count;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 220,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(height: 8),
+              Text(title, style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: 4),
+              Text(
+                count.toString(),
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      color: count > 0 ? Colors.orange : null,
+                    ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

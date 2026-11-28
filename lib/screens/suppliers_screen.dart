@@ -8,6 +8,7 @@ import '../widgets/amount_field.dart';
 import '../widgets/data_helpers.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/money_text.dart';
+import '../widgets/search_picker.dart';
 
 /// Suppliers: same structure as customers. A payment here reduces
 /// the amount owed to the supplier.
@@ -391,6 +392,16 @@ class _SupplierDetailPageState extends State<_SupplierDetailPage> {
     var currency = _baseCurrency;
     var rate = 1.0;
     var method = 'نقد';
+    Map<String, Object?>? cashAccount;
+    List<Map<String, Object?>> cashAccounts = [];
+    try {
+      cashAccounts = await widget.service.listCashAccounts();
+    } catch (_) {
+      cashAccounts = [];
+    }
+    if (!mounted) {
+      return;
+    }
     final saved = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -452,6 +463,48 @@ class _SupplierDetailPageState extends State<_SupplierDetailPage> {
                     }
                   },
                 ),
+                const SizedBox(height: 12),
+                InkWell(
+                  onTap: () async {
+                    final picked = await SearchPicker.show(
+                      context: context,
+                      title: 'اختر حساب الصندوق',
+                      searchHint: 'ابحث بالاسم…',
+                      search: (query) async {
+                        final q = query.trim();
+                        if (q.isEmpty) {
+                          return cashAccounts;
+                        }
+                        return cashAccounts
+                            .where(
+                              (a) => rowStr(a, ['name']).startsWith(q),
+                            )
+                            .toList();
+                      },
+                      subtitleKeys: const ['type', 'currency'],
+                      allowNoneLabel: 'بدون حساب محدد',
+                    );
+                    if (picked != null) {
+                      setDialogState(() {
+                        cashAccount =
+                            rowId(picked) == null ? null : picked;
+                      });
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(4),
+                  child: InputDecorator(
+                    decoration: const InputDecoration(
+                      labelText: 'حساب الصندوق',
+                      border: OutlineInputBorder(),
+                      suffixIcon: Icon(Icons.search),
+                    ),
+                    child: Text(
+                      cashAccount == null
+                          ? 'بدون حساب محدد'
+                          : rowStr(cashAccount!, ['name']),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -489,6 +542,7 @@ class _SupplierDetailPageState extends State<_SupplierDetailPage> {
         currency: currency,
         exchangeRate: rate,
         method: method,
+        cashAccountId: rowId(cashAccount ?? <String, Object?>{}),
       );
       await _load();
     } catch (e) {
