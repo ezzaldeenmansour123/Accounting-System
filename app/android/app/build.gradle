@@ -1,0 +1,93 @@
+plugins {
+    id "com.android.application"
+    id "dev.flutter.flutter-gradle-plugin"
+}
+
+// Release signing: reads android/key.properties (created in CI from the
+// KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD secrets
+// for a real release key, or from tools/debug.keystore for test builds).
+// The keystore itself is NEVER committed except the public debug keystore
+// tools/debug.keystore (public debug credentials, same pattern as SUNNATI).
+// If key.properties is absent, the release build is UNSIGNED and the CI
+// workflow signs it once with apksigner + the stable debug keystore, so
+// every push build installs as an update over the previous one.
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+} else {
+    println("WARNING: key.properties not found — release APK will use DEBUG signing. Do NOT distribute this build as a release.")
+}
+
+android {
+    namespace "com.accounting.trade"
+    compileSdk 36
+
+    defaultConfig {
+        // FIXED from day one — never change after the first shipped build,
+        // or installed users cannot update.
+        applicationId "com.accounting.trade"
+        minSdk 21
+        targetSdk 36
+        // Single source of truth for versionCode/versionName is pubspec.yaml;
+        // the Flutter Gradle plugin reads them from local.properties into the
+        // `flutter` extension — Flutter 3.50 template form. The old bare
+        // `flutterVersionCode` project property no longer exists (run #44
+        // failed here: "Could not get unknown property 'flutterVersionCode'").
+        versionCode flutter.versionCode
+        versionName flutter.versionName
+    }
+
+    signingConfigs {
+        // Debug config stays empty (default): AGP manages
+        // ~/.android/debug.keystore on its own. Push builds do NOT use
+        // this config: they build unsigned (see buildTypes) and the
+        // workflow signs the APK once with apksigner + the stable debug
+        // keystore, so the certificate never changes between builds.
+        debug {
+        }
+        release {
+            if (keystorePropertiesFile.exists()) {
+                keyAlias keystoreProperties["keyAlias"]
+                keyPassword keystoreProperties["keyPassword"]
+                storeFile keystoreProperties["storeFile"] ? file(keystoreProperties["storeFile"]) : null
+                storePassword keystoreProperties["storePassword"]
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Signing is decided by the workflow, not here. Push builds
+            // (no release secrets: HAS_KEYSTORE != "true") build UNSIGNED
+            // and the workflow signs the APK once with apksigner + the
+            // stable debug keystore. Tagged builds with real secrets
+            // (HAS_KEYSTORE == "true") keep Gradle signing with the
+            // release keystore.
+            if (System.getenv("HAS_KEYSTORE") == "true" && keystorePropertiesFile.exists()) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // AGP 9 built-in Kotlin: the old kotlinOptions DSL is gone; the
+    // compiler target is set through the kotlin extension instead.
+    kotlin {
+        compilerOptions {
+            jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        }
+    }
+}
+
+flutter {
+    source "../.."
+}
+
+dependencies {}

@@ -1,0 +1,32 @@
+# Flutter / Dart
+.dart_tool/
+.buildlog/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+build/
+.pub-cache
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# Android
+android/local.properties
+android/key.properties
+android/app/debug.keystore
+android/app/*.jks
+android/app/*.keystore
+
+# Windows
+windows/flutter/ephemeral/
+
+# macOS (not a target, kept out if ever generated)
+macos/Flutter/ephemeral/
+**/Pods/
+
+# Backups created by the app during development / device tests
+*.db
+*.db-journal
+accounting-backup-*.db
